@@ -2,12 +2,15 @@
 
 Standalone, zero-coupling UI editor, alignment inspector, and interactive comment pin overlay for React applications.
 
+**Live Demo:** https://arashpush.github.io/visual-editor-overlay/
+
 ## Features
 
 - **Select, Drag & Multi-Select:** Click any element (`Shift/Cmd + Click` for multi-select) and drag with live edge distances (`px`), aspect ratios, and smart snap alignment guides.
 - **Inline Text Editing:** Double-click any text on the page to edit it directly in place.
 - **Grouping & Ungrouping:** Group multiple elements to move them together while preserving relative spacing.
 - **Comment Mode (`C`):** Press `C` (works on both EN & FA keyboard layouts) to turn your cursor into a comment pin, click anywhere to leave notes, view `New` vs `Solved` comments, and `Solve` resolved items to hide them.
+- **Standby Mode (`Done`):** Enter non-intrusive Standby mode without affecting page interactions.
 - **Layout Grid:** Toggle a 12-column + 24px baseline grid overlay.
 - **Undo (`Ctrl/Cmd + Z`) & Animated Reset:** Full undo history stack and smooth cubic-bezier reset animations.
 - **One-Click Patch Export:** Copy an `AMLAKBAZ_VISUAL_PATCH_V1` JSON payload containing all edits, offsets, groups, and unresolved comments.
@@ -15,6 +18,8 @@ Standalone, zero-coupling UI editor, alignment inspector, and interactive commen
 ## Quick Start
 
 ```bash
+git clone https://github.com/arashpush/visual-editor-overlay.git
+cd visual-editor-overlay
 npm install
 npm run dev
 ```

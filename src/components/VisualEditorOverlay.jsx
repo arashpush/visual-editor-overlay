@@ -66,6 +66,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
   const [commentsPanelOpen, setCommentsPanelOpen] = useState(false);
   const [commentsTab, setCommentsTab] = useState('open'); // 'open' | 'solved'
   const [undoCount, setUndoCount] = useState(0);
+  const [isStandby, setIsStandby] = useState(false);
   const [, forceTick] = useState(0);
 
   const elRegistryRef = useRef(new Map());
@@ -303,9 +304,9 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [commentMode, commentDraft, activeCommentId, commentsPanelOpen, handleUndo]);
 
-  // Custom comment bubble cursor when Comment Mode is active
+  // Custom comment bubble cursor when Comment Mode is active (disabled in standby)
   useEffect(() => {
-    if (!commentMode) {
+    if (!commentMode || isStandby) {
       document.body.style.cursor = '';
       return;
     }
@@ -315,7 +316,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
     return () => {
       document.body.style.cursor = '';
     };
-  }, [commentMode]);
+  }, [commentMode, isStandby]);
 
   useEffect(() => {
     const refresh = () => {
@@ -343,7 +344,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
   }, [editMode, selectedIds, computeDistanceGuides]);
 
   useEffect(() => {
-    if (!editMode && !commentMode) {
+    if (isStandby || (!editMode && !commentMode)) {
       setHoveredRect(null);
       setSnapGuides([]);
       setLockLabels([]);
@@ -685,6 +686,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
       window.removeEventListener('click', handleClickCapture, true);
     };
   }, [
+    isStandby,
     editMode,
     commentMode,
     rootRef,
@@ -861,9 +863,16 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
     Object.keys(editsMap).length + Object.keys(groups).length + openComments.length;
 
   return (
-    <div data-visual-editor-ui="true" dir="ltr">
+    <div
+      data-visual-editor-ui="true"
+      dir="ltr"
+      style={{
+        fontFamily:
+          "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+      }}
+    >
       {/* 12-Column + Baseline Layout Grid Overlay */}
-      {showGrid && (
+      {!isStandby && showGrid && (
         <div
           aria-hidden="true"
           className="fixed inset-0 z-[9990] pointer-events-none"
@@ -885,7 +894,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
       )}
 
       {/* Hover Outline */}
-      {(editMode || commentMode) && hoveredRect && (
+      {!isStandby && (editMode || commentMode) && hoveredRect && (
         <div
           aria-hidden="true"
           className={`fixed z-[9991] pointer-events-none border border-dashed rounded-sm ${
@@ -908,8 +917,8 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
         </div>
       )}
 
-      {/* Unresolved Comment Pins (Solved comments are hidden on canvas) */}
-      {openComments.map((c, idx) => {
+      {/* Unresolved Comment Pins (Solved comments & standby mode hide canvas overlays) */}
+      {!isStandby && openComments.map((c, idx) => {
         const vx = c.docX - window.scrollX;
         const vy = c.docY - window.scrollY;
         const isActive = activeCommentId === c.id;
@@ -1156,7 +1165,8 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
       )}
 
       {/* Selected Element Outlines + Dimensions & Ratio HUD */}
-      {editMode &&
+      {!isStandby &&
+        editMode &&
         selectedBoxes.map((box, idx) => (
           <div
             key={box.id}
@@ -1194,7 +1204,8 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
         ))}
 
       {/* Live Edge Distance Measurement Lines */}
-      {editMode &&
+      {!isStandby &&
+        editMode &&
         distanceGuides.map((g, idx) => {
           const isVertical = g.x1 === g.x2;
           return (
@@ -1218,7 +1229,8 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
         })}
 
       {/* Live Snap / Alignment Lock Lines */}
-      {editMode &&
+      {!isStandby &&
+        editMode &&
         snapGuides.map((sg, idx) => (
           <div
             key={idx}
@@ -1233,7 +1245,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
         ))}
 
       {/* Live Lock Indicator Pill */}
-      {editMode && lockLabels.length > 0 && primaryBox && (
+      {!isStandby && editMode && lockLabels.length > 0 && primaryBox && (
         <div
           aria-hidden="true"
           className="fixed z-[9995] pointer-events-none rounded-full bg-fuchsia-600 text-white text-[11px] font-semibold px-3 py-1 shadow-lg"
@@ -1248,6 +1260,32 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
 
       {/* Sticky Bottom Icon-Based English Admin Console */}
       <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[9998] max-w-[96vw]">
+        {isStandby ? (
+          <div className="inline-flex items-center gap-2 rounded-full bg-[#0f172a]/90 backdrop-blur-md text-white px-3 py-1.5 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.5)] border border-white/15">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300 pl-1">
+              <span className="w-2 h-2 rounded-full bg-slate-400" />
+              <span>Standby</span>
+            </span>
+            <ConsoleTipButton
+              tooltip="Copy Patch Code"
+              onClick={handleCopyCode}
+              className={`h-7 rounded-full px-2.5 flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                copied
+                  ? 'bg-sky-400 text-slate-950'
+                  : 'bg-white/10 hover:bg-white/20 text-white'
+              }`}
+            >
+              <span>{copied ? 'Copied ✓' : 'Copy Code'}</span>
+            </ConsoleTipButton>
+            <ConsoleTipButton
+              tooltip="Resume Visual Editor"
+              onClick={() => setIsStandby(false)}
+              className="h-7 rounded-full px-3 flex items-center gap-1 text-[11px] font-bold bg-blue-600 hover:bg-blue-500 text-white transition-colors cursor-pointer"
+            >
+              <span>Resume</span>
+            </ConsoleTipButton>
+          </div>
+        ) : (
         <div className="inline-flex items-center gap-1.5 rounded-full bg-[#0f172a]/95 backdrop-blur-md text-white px-2.5 py-1.5 shadow-[0_18px_40px_-10px_rgba(15,23,42,0.55)] border border-white/15">
           {/* Select / Edit Mode */}
           <ConsoleTipButton
@@ -1408,10 +1446,21 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
             <span>{copied ? 'Copied ✓' : 'Copy Patch Code'}</span>
           </ConsoleTipButton>
 
-          {/* Done (Preview / Finish) */}
+          {/* Done (Enter Standby Mode without touching the page) */}
           <ConsoleTipButton
-            tooltip="Preview & Finish"
-            onClick={() => setExportOpen(true)}
+            tooltip="Done — Enter Standby Mode"
+            onClick={() => {
+              setIsStandby(true);
+              setCommentMode(false);
+              setCommentDraft(null);
+              setActiveCommentId(null);
+              setCommentsPanelOpen(false);
+              setSelectedIds([]);
+              setHoveredRect(null);
+              setSnapGuides([]);
+              setDistanceGuides([]);
+              setLockLabels([]);
+            }}
             className="h-8 rounded-full px-3 flex items-center gap-1.5 text-[11.5px] font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-colors cursor-pointer"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -1420,6 +1469,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
             <span>Done</span>
           </ConsoleTipButton>
         </div>
+        )}
       </div>
 
       {/* Export Patch Code Modal */}
