@@ -1,0 +1,53 @@
+# Visual Editor & Review Overlay
+
+Standalone, zero-coupling UI editor, alignment inspector, and interactive comment pin overlay for React applications.
+
+## Features
+
+- **Select, Drag & Multi-Select:** Click any element (`Shift/Cmd + Click` for multi-select) and drag with live edge distances (`px`), aspect ratios, and smart snap alignment guides.
+- **Inline Text Editing:** Double-click any text on the page to edit it directly in place.
+- **Grouping & Ungrouping:** Group multiple elements to move them together while preserving relative spacing.
+- **Comment Mode (`C`):** Press `C` (works on both EN & FA keyboard layouts) to turn your cursor into a comment pin, click anywhere to leave notes, view `New` vs `Solved` comments, and `Solve` resolved items to hide them.
+- **Layout Grid:** Toggle a 12-column + 24px baseline grid overlay.
+- **Undo (`Ctrl/Cmd + Z`) & Animated Reset:** Full undo history stack and smooth cubic-bezier reset animations.
+- **One-Click Patch Export:** Copy an `AMLAKBAZ_VISUAL_PATCH_V1` JSON payload containing all edits, offsets, groups, and unresolved comments.
+
+## Quick Start
+
+```bash
+npm install
+npm run dev
+```
+
+## Usage
+
+### Wrapper Mode
+
+```jsx
+import { VisualEditorWrapper } from './components/VisualEditorOverlay';
+
+export default function MyPage() {
+  return (
+    <VisualEditorWrapper pageLabel="/my-page" enabled={true}>
+      {/* Your page content */}
+    </VisualEditorWrapper>
+  );
+}
+```
+
+### Overlay Mode
+
+```jsx
+import React, { useRef } from 'react';
+import VisualEditorOverlay from './components/VisualEditorOverlay';
+
+export default function MyPage() {
+  const pageRef = useRef(null);
+  return (
+    <>
+      <div ref={pageRef}>{/* Your page content */}</div>
+      <VisualEditorOverlay rootRef={pageRef} pageLabel="/my-page" />
+    </>
+  );
+}
+```
