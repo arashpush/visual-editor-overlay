@@ -685,7 +685,8 @@ export default function VisualEditorOverlay({
     const handleMouseDown = (e) => {
       if (e.button !== 0) return;
       const target = e.target;
-      if (isEditorUi(target) || !rootEl.contains(target) || target === rootEl) return;
+      const isStageOverlay = rootEl?.dataset?.veStageOverlay === 'true' && target === rootEl;
+      if (!isStageOverlay && (isEditorUi(target) || !rootEl.contains(target) || target === rootEl)) return;
 
       if (commentMode) {
         e.preventDefault();
@@ -892,7 +893,8 @@ export default function VisualEditorOverlay({
     const handleDoubleClick = (e) => {
       if (commentMode) return;
       const target = e.target;
-      if (isEditorUi(target) || !rootEl.contains(target) || target === rootEl) return;
+      const isStageOverlay = rootEl?.dataset?.veStageOverlay === 'true' && target === rootEl;
+      if (!isStageOverlay && (isEditorUi(target) || !rootEl.contains(target) || target === rootEl)) return;
       e.preventDefault();
       e.stopPropagation();
 

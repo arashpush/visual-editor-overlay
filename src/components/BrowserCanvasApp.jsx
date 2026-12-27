@@ -126,8 +126,11 @@ export default function BrowserCanvasApp() {
   const iframeRef = useRef(null);
   const stageBoxRef = useRef(null);
   const stageDimsRef = useRef(null);
+  const stageOverlayRef = useRef(null);
+  const overlayRootRef = useRef(null);
   const editorCmdRef = useRef(null);
   const [iframeRoot, setIframeRoot] = useState(null);
+  const [hasSameOriginDom, setHasSameOriginDom] = useState(false);
   const idCounterRef = useRef(1);
   const familyCounterRef = useRef(1);
   const groupCounterRef = useRef(1);
@@ -367,12 +370,18 @@ export default function BrowserCanvasApp() {
     try {
       const doc = iframeRef.current?.contentDocument;
       if (doc?.body) {
+        overlayRootRef.current = doc.body;
         setIframeRoot(doc.body);
+        setHasSameOriginDom(true);
       } else {
-        setIframeRoot(null);
+        overlayRootRef.current = stageOverlayRef.current;
+        setIframeRoot(stageOverlayRef.current);
+        setHasSameOriginDom(false);
       }
     } catch {
-      setIframeRoot(null);
+      overlayRootRef.current = stageOverlayRef.current;
+      setIframeRoot(stageOverlayRef.current);
+      setHasSameOriginDom(false);
     }
   };
 
@@ -478,19 +487,12 @@ export default function BrowserCanvasApp() {
               </TipBtn>
               <div className="w-px h-4 bg-slate-900/10 mx-0.5" />
               <TipBtn
-                tooltip="Back"
+                tooltip="Back (Website)"
                 onClick={() => {
-                  const idx = activeFrame.historyIndex ?? 0;
-                  if (idx > 0 && Array.isArray(activeFrame.history)) {
-                    const prevUrl = activeFrame.history[idx - 1];
-                    setFrames((prev) =>
-                      prev.map((f) =>
-                        f.id === activeFrame.id ? { ...f, url: prevUrl, historyIndex: idx - 1 } : f
-                      )
-                    );
-                  } else {
-                    setActiveFrameId(null);
-                    setIframeRoot(null);
+                  try {
+                    iframeRef.current?.contentWindow?.history.back();
+                  } catch {
+                    // ignore
                   }
                 }}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
@@ -498,23 +500,15 @@ export default function BrowserCanvasApp() {
                 <ArrowLeft size={16} />
               </TipBtn>
               <TipBtn
-                tooltip="Forward"
-                disabled={
-                  !Array.isArray(activeFrame.history) ||
-                  (activeFrame.historyIndex ?? 0) >= activeFrame.history.length - 1
-                }
+                tooltip="Forward (Website)"
                 onClick={() => {
-                  const idx = activeFrame.historyIndex ?? 0;
-                  if (Array.isArray(activeFrame.history) && idx < activeFrame.history.length - 1) {
-                    const nextUrl = activeFrame.history[idx + 1];
-                    setFrames((prev) =>
-                      prev.map((f) =>
-                        f.id === activeFrame.id ? { ...f, url: nextUrl, historyIndex: idx + 1 } : f
-                      )
-                    );
+                  try {
+                    iframeRef.current?.contentWindow?.history.forward();
+                  } catch {
+                    // ignore
                   }
                 }}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 disabled:opacity-30 cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
               >
                 <ArrowRight size={16} />
               </TipBtn>
@@ -697,7 +691,7 @@ export default function BrowserCanvasApp() {
             }}
             className="relative bg-white border border-slate-900/10"
           >
-            <div className="w-full h-full overflow-hidden rounded-[10px]">
+            <div className="relative w-full h-full overflow-hidden rounded-[10px]">
               <iframe
                 ref={iframeRef}
                 src={activeFrame.url}
@@ -710,6 +704,14 @@ export default function BrowserCanvasApp() {
                   transformOrigin: '0 0',
                 }}
                 className="border-0 bg-white"
+              />
+              {/* Fallback transparent comment-capture layer for cross-origin iframes */}
+              <div
+                ref={stageOverlayRef}
+                data-ve-stage-overlay="true"
+                className={`absolute inset-0 ${
+                  !hasSameOriginDom && isCommentActive ? 'pointer-events-auto' : 'pointer-events-none'
+                }`}
               />
             </div>
 
@@ -734,28 +736,12 @@ export default function BrowserCanvasApp() {
               title="Drag to resize"
               className="absolute -bottom-4 -right-4 w-3 h-3 rounded-full bg-white border-2 border-blue-600 shadow cursor-nwse-resize hover:scale-125 transition-transform"
             />
-
-            {/* Vertical Change & Comment Indicator Rail on the Right Side of the Frame */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-2 bottom-2 -right-7 w-1.5 rounded-full bg-slate-900/10"
-            >
-              {(editorUi.markers || []).map((m) => (
-                <span
-                  key={m.id}
-                  style={{ top: `${m.yPct}%` }}
-                  className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-white shadow-sm ${
-                    m.type === 'comment' ? 'bg-amber-400' : 'bg-blue-600'
-                  }`}
-                />
-              ))}
-            </div>
           </div>
         </div>
 
-        {iframeRoot && (
+        {(iframeRoot || stageOverlayRef.current) && (
           <VisualEditorOverlay
-            rootRef={{ current: iframeRoot }}
+            rootRef={overlayRootRef}
             pageLabel={activeFrame.url}
             hideConsole={true}
             commandRef={editorCmdRef}
