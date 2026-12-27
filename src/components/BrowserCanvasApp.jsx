@@ -171,6 +171,8 @@ export default function BrowserCanvasApp() {
   const [hoveredFrameId, setHoveredFrameId] = useState(null);
   const [agySettingsOpen, setAgySettingsOpen] = useState(false);
   const [agyStatus, setAgyStatus] = useState('');
+  const [agyEnvDetected, setAgyEnvDetected] = useState(null);
+  const [copiedAgyCmd, setCopiedAgyCmd] = useState(false);
   const [agyConfig, setAgyConfig] = useState(() => {
     try {
       const saved = localStorage.getItem('visuai_agy_bridge');
@@ -732,6 +734,14 @@ export default function BrowserCanvasApp() {
 
   const fw = activeFrame ? Math.min(window.innerWidth - 48, Math.max(320, activeFrame.width)) : 0;
   const fh = activeFrame ? Math.min(window.innerHeight - 140, Math.max(320, activeFrame.height)) : 0;
+
+  useEffect(() => {
+    if (!agySettingsOpen) return;
+    fetch('/visual-editor-overlay/__antigravity')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setAgyEnvDetected(d))
+      .catch(() => setAgyEnvDetected(null));
+  }, [agySettingsOpen]);
 
   const sendPatchToAntigravity = async () => {
     const patch = editorCmdRef.current?.('getPatchCode');
@@ -1861,6 +1871,38 @@ export default function BrowserCanvasApp() {
                 {agyStatus}
               </div>
             )}
+
+            <div className="mb-4 rounded-xl bg-slate-50 border border-slate-900/10 p-3 text-[11px] text-slate-600">
+              <div className="flex items-center justify-between mb-1">
+                <span className="font-bold text-slate-700">How to get these values</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
+                    agyEnvDetected?.available
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : 'bg-slate-200/70 text-slate-600'
+                  }`}
+                >
+                  {agyEnvDetected?.available ? 'Auto-detected' : 'Manual / Env'}
+                </span>
+              </div>
+              <p className="leading-relaxed mb-2">
+                When <code className="px-1 py-0.5 rounded bg-white border border-slate-200">npm run dev</code> is started from Antigravity, values are auto-detected. Otherwise run this in your Antigravity terminal:
+              </p>
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 font-mono text-[10.5px] text-slate-800">
+                <span>env | grep ANTIGRAVITY_</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText('env | grep ANTIGRAVITY_');
+                    setCopiedAgyCmd(true);
+                    setTimeout(() => setCopiedAgyCmd(false), 1400);
+                  }}
+                  className="text-[10px] font-sans font-semibold text-blue-600 hover:text-blue-700 cursor-pointer shrink-0"
+                >
+                  {copiedAgyCmd ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            </div>
 
             <div className="flex items-center justify-between gap-2">
               {activeFrame ? (

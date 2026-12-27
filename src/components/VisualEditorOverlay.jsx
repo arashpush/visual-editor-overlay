@@ -1545,9 +1545,24 @@ export default function VisualEditorOverlay({
       if (style.visibility === 'hidden' || style.display === 'none') continue;
 
       const tag = el.tagName.toLowerCase();
+      const selector = getUniqueSelector(el);
+      const textSnippet = (el.innerText || el.getAttribute('alt') || el.getAttribute('src') || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .slice(0, 48);
+
       if (tag === 'img') {
         if (!el.hasAttribute('alt')) {
-          issues.push({ id: `a11y-${count++}`, kind: 'alt', label: 'Missing alt', rect: toHostRect(rect) });
+          issues.push({
+            id: `a11y-${count++}`,
+            kind: 'alt',
+            label: 'Missing alt',
+            tag,
+            selector,
+            textSnippet,
+            el,
+            rect: toHostRect(rect),
+          });
         }
         continue;
       }
@@ -1558,6 +1573,10 @@ export default function VisualEditorOverlay({
             id: `a11y-${count++}`,
             kind: 'touch',
             label: `Small tap ${Math.round(rect.width)}×${Math.round(rect.height)}`,
+            tag,
+            selector,
+            textSnippet,
+            el,
             rect: toHostRect(rect),
           });
         }
@@ -1577,6 +1596,10 @@ export default function VisualEditorOverlay({
               id: `a11y-${count++}`,
               kind: 'contrast',
               label: `Contrast ${ratio.toFixed(1)}:1`,
+              tag,
+              selector,
+              textSnippet,
+              el,
               rect: toHostRect(rect),
             });
           }
@@ -1992,23 +2015,92 @@ export default function VisualEditorOverlay({
         );
       })()}
 
-      {/* A11y & WCAG Contrast Audit Badges */}
-      {!isStandby && auditMode && auditIssues.map((issue) => (
+      {/* A11y & WCAG Contrast Audit Badges + Clickable Issue Locator Panel */}
+      {!isStandby && auditMode && auditIssues.map((issue, idx) => {
+        const liveRect = issue.el ? toHostRect(issue.el.getBoundingClientRect()) : issue.rect;
+        return (
+          <div
+            key={issue.id}
+            style={{
+              top: liveRect.top,
+              left: liveRect.left,
+              width: liveRect.width,
+              height: liveRect.height,
+            }}
+            className="fixed z-[9992] pointer-events-none rounded border-[1.5px] border-rose-500/80 bg-rose-500/[0.05]"
+          >
+            <span className="absolute -top-4 left-0 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9.5px] font-semibold whitespace-nowrap shadow">
+              #{idx + 1} {issue.label}
+            </span>
+          </div>
+        );
+      })}
+
+      {!isStandby && auditMode && (
         <div
-          key={issue.id}
-          style={{
-            top: issue.rect.top,
-            left: issue.rect.left,
-            width: issue.rect.width,
-            height: issue.rect.height,
-          }}
-          className="fixed z-[9992] pointer-events-none rounded border-[1.5px] border-rose-500/80 bg-rose-500/[0.05]"
+          data-visual-editor-ui="true"
+          className="fixed top-20 right-4 z-[9998] w-[290px] max-h-[65vh] flex flex-col rounded-2xl bg-white/95 backdrop-blur-xl border border-slate-900/10 p-3.5 shadow-2xl pointer-events-auto"
         >
-          <span className="absolute -top-4 left-0 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9.5px] font-semibold whitespace-nowrap shadow">
-            {issue.label}
-          </span>
+          <div className="flex items-center justify-between mb-2.5">
+            <div className="flex items-center gap-2">
+              <span className="text-[12.5px] font-bold text-slate-900">A11y Audit</span>
+              <span className="px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[10.5px] font-bold">
+                {auditIssues.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAuditMode(false);
+                setAuditIssues([]);
+              }}
+              className="w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+            >
+              <X size={13} />
+            </button>
+          </div>
+          {auditIssues.length === 0 ? (
+            <div className="py-4 text-center text-[12px] text-emerald-600 font-medium">
+              No contrast or A11y issues found.
+            </div>
+          ) : (
+            <div className="overflow-y-auto flex flex-col gap-1.5 pr-0.5">
+              {auditIssues.map((issue, idx) => (
+                <button
+                  key={`list-${issue.id}`}
+                  type="button"
+                  onClick={() => {
+                    try {
+                      issue.el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    } catch {
+                      // ignore
+                    }
+                    setTimeout(() => forceTick((n) => n + 1), 220);
+                  }}
+                  className="w-full text-left rounded-xl border border-slate-900/10 bg-white hover:border-rose-400 hover:bg-rose-50/40 p-2.5 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-0.5">
+                    <span className="text-[11px] font-bold text-rose-600">
+                      #{idx + 1} • {issue.label}
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      &lt;{issue.tag}&gt;
+                    </span>
+                  </div>
+                  {issue.textSnippet && (
+                    <div className="text-[11px] text-slate-700 truncate" dir="auto">
+                      {issue.textSnippet}
+                    </div>
+                  )}
+                  <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5">
+                    {issue.selector}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-      ))}
+      )}
 
       {/* Design System & Token Extractor Panel */}
       {!isStandby && tokensOpen && extractedTokens && (
