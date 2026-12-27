@@ -166,7 +166,10 @@ export default function BrowserCanvasApp() {
   });
   const [hoveredFrameId, setHoveredFrameId] = useState(null);
   const [deletingFrameIds, setDeletingFrameIds] = useState([]);
+  const [canvasAlignGuides, setCanvasAlignGuides] = useState([]);
+  const [capsuleMorphWidth, setCapsuleMorphWidth] = useState(null);
   const [mousePos, setMousePos] = useState({ x: -9999, y: -9999 });
+  const capsuleRef = useRef(null);
   const [iframeZoom, setIframeZoom] = useState(1);
   const [editorUi, setEditorUi] = useState({});
   const [copied, setCopied] = useState(false);
@@ -337,23 +340,35 @@ export default function BrowserCanvasApp() {
 
   const enterFrameWithMotion = (id) => {
     if (enteringFrameId) return;
+    const startW = capsuleRef.current?.offsetWidth || 470;
+    setCapsuleMorphWidth(startW);
     setEnteringFrameId(id);
+    requestAnimationFrame(() => {
+      setCapsuleMorphWidth(Math.min(920, Math.round(window.innerWidth * 0.94)));
+    });
     setTimeout(() => {
       setActiveFrameId(id);
       setIframeZoom(1);
       setEnteringFrameId(null);
-    }, 220);
+      setTimeout(() => setCapsuleMorphWidth(null), 60);
+    }, 230);
   };
 
   const exitFrameWithMotion = () => {
     if (exitingFrame) return;
+    const startW = capsuleRef.current?.offsetWidth || 920;
+    setCapsuleMorphWidth(startW);
     setExitingFrame(true);
+    requestAnimationFrame(() => {
+      setCapsuleMorphWidth(Math.min(470, Math.round(window.innerWidth * 0.94)));
+    });
     setTimeout(() => {
       setActiveFrameId(null);
       setIframeRoot(null);
       setHasSameOriginDom(false);
       setExitingFrame(false);
-    }, 210);
+      setTimeout(() => setCapsuleMorphWidth(null), 60);
+    }, 220);
   };
 
   const applyFramePreset = (width, height, variant) => {
@@ -447,6 +462,56 @@ export default function BrowserCanvasApp() {
     height: Math.max(140, Math.round(f.height * canvasScale)),
   });
 
+  const computeCanvasAlignGuides = (box, movingId, allFrames) => {
+    const tol = Math.max(6, Math.round(10 / canvasScale));
+    const guides = [];
+    const bCx = box.x + box.width / 2;
+    const bCy = box.y + box.height / 2;
+    const bR = box.x + box.width;
+    const bB = box.y + box.height;
+
+    allFrames.forEach((other) => {
+      if (other.id === movingId) return;
+      const oCx = other.x + other.width / 2;
+      const oCy = other.y + other.height / 2;
+      const oR = other.x + other.width;
+      const oB = other.y + other.height;
+
+      const xPairs = [
+        [box.x, other.x],
+        [box.x, oR],
+        [bR, other.x],
+        [bR, oR],
+        [bCx, oCx],
+      ];
+      xPairs.forEach(([a, b]) => {
+        if (Math.abs(a - b) <= tol) {
+          const sx = Math.round(pan.x + b * canvasScale);
+          const sy1 = Math.round(pan.y + Math.min(box.y, other.y) * canvasScale) - 16;
+          const sy2 = Math.round(pan.y + Math.max(bB, oB) * canvasScale) + 16;
+          guides.push({ type: 'v', x1: sx, y1: sy1, x2: sx, y2: sy2 });
+        }
+      });
+
+      const yPairs = [
+        [box.y, other.y],
+        [box.y, oB],
+        [bB, other.y],
+        [bB, oB],
+        [bCy, oCy],
+      ];
+      yPairs.forEach(([a, b]) => {
+        if (Math.abs(a - b) <= tol) {
+          const sy = Math.round(pan.y + b * canvasScale);
+          const sx1 = Math.round(pan.x + Math.min(box.x, other.x) * canvasScale) - 16;
+          const sx2 = Math.round(pan.x + Math.max(bR, oR) * canvasScale) + 16;
+          guides.push({ type: 'h', x1: sx1, y1: sy, x2: sx2, y2: sy });
+        }
+      });
+    });
+    return guides;
+  };
+
   // Figma-like corner resize in Canvas Mode (supports Shift aspect lock & Alt center resize)
   const startCanvasFrameResize = (e, f, corner) => {
     e.preventDefault();
@@ -490,6 +555,9 @@ export default function BrowserCanvasApp() {
         if (corner.includes('n')) nextY = snapToGrid(initY + (initH - nextH));
       }
 
+      setCanvasAlignGuides(
+        computeCanvasAlignGuides({ x: nextX, y: nextY, width: nextW, height: nextH }, f.id, frames)
+      );
       setFrames((prev) =>
         prev.map((item) =>
           item.id === f.id ? { ...item, x: nextX, y: nextY, width: nextW, height: nextH } : item
@@ -500,6 +568,7 @@ export default function BrowserCanvasApp() {
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      setCanvasAlignGuides([]);
       setFrames((prev) => resolveFrameCollisions(prev, f.id));
     };
     window.addEventListener('mousemove', onMove);
@@ -744,9 +813,10 @@ export default function BrowserCanvasApp() {
       >
         <div className="relative pointer-events-auto flex flex-col items-center">
           <header
+            ref={capsuleRef}
             style={{
               boxShadow: capsuleShadow,
-              width: isAnyEntering ? 'min(920px, 94vw)' : exitingFrame ? 'min(470px, 94vw)' : undefined,
+              width: capsuleMorphWidth ?? undefined,
             }}
             className="relative z-20 inline-flex flex-col max-w-[96vw] rounded-[24px] bg-white/95 backdrop-blur-xl border border-slate-900/10 px-2.5 py-1.5 transition-[width,box-shadow] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
           >
@@ -1356,7 +1426,7 @@ export default function BrowserCanvasApp() {
                     setEditingGroupId(g.id);
                     setEditingGroupName(g.name);
                   }}
-                  className="cursor-text"
+                  className="cursor-grab active:cursor-grabbing select-none"
                 >
                   {g.name}
                 </span>
@@ -1424,7 +1494,7 @@ export default function BrowserCanvasApp() {
               width: box.width,
               height: box.height,
             }}
-            className={`group fixed z-[5] visuai-frame-add transition-[opacity,transform] duration-200 ease-out ${
+            className={`group fixed z-[5] hover:z-[15] visuai-frame-add transition-[opacity,transform] duration-200 ease-out ${
               deletingFrameIds.includes(f.id)
                 ? 'opacity-0 scale-90 pointer-events-none'
                 : isEntering
@@ -1465,13 +1535,14 @@ export default function BrowserCanvasApp() {
               );
             })}
 
-            {/* Frame Surface (above the emerging corner dots) */}
+            {/* Frame Surface (above the emerging corner dots, lifts on hover) */}
             <div
               style={{
-                boxShadow:
-                  '0 2px 6px rgba(15,23,42,0.04), 0 10px 24px rgba(15,23,42,0.07), 0 26px 56px rgba(15,23,42,0.10)',
+                boxShadow: isHovered
+                  ? '0 12px 24px rgba(15,23,42,0.08), 0 28px 60px rgba(15,23,42,0.16), 0 44px 90px rgba(15,23,42,0.14)'
+                  : '0 2px 6px rgba(15,23,42,0.04), 0 10px 24px rgba(15,23,42,0.07), 0 26px 56px rgba(15,23,42,0.10)',
               }}
-              className="relative z-[5] w-full h-full rounded-[18px] bg-white border border-slate-900/10 group-hover:border-blue-600/55 flex flex-col transition-colors duration-150"
+              className="relative z-[5] w-full h-full rounded-[18px] bg-white border border-slate-900/10 group-hover:border-blue-600/55 group-hover:-translate-y-1.5 group-hover:scale-[1.012] flex flex-col transition-[transform,box-shadow,border-color] duration-200 ease-out"
             >
 
             {/* 2-line Header */}
@@ -1486,6 +1557,13 @@ export default function BrowserCanvasApp() {
                 const onMove = (ev) => {
                   const nx = snapToGrid(initX + (ev.clientX - startX) / canvasScale);
                   const ny = snapToGrid(initY + (ev.clientY - startY) / canvasScale);
+                  setCanvasAlignGuides(
+                    computeCanvasAlignGuides(
+                      { x: nx, y: ny, width: f.width, height: f.height },
+                      f.id,
+                      frames
+                    )
+                  );
                   setFrames((prev) =>
                     prev.map((item) => (item.id === f.id ? { ...item, x: nx, y: ny } : item))
                   );
@@ -1493,6 +1571,7 @@ export default function BrowserCanvasApp() {
                 const onUp = () => {
                   window.removeEventListener('mousemove', onMove);
                   window.removeEventListener('mouseup', onUp);
+                  setCanvasAlignGuides([]);
                   setFrames((prev) => resolveFrameCollisions(prev, f.id));
                 };
                 window.addEventListener('mousemove', onMove);
@@ -1618,6 +1697,20 @@ export default function BrowserCanvasApp() {
       })}
         </>
       )}
+
+      {/* Canvas Frame Alignment Guide Lines */}
+      {!activeFrame &&
+        canvasAlignGuides.map((g, idx) => (
+          <div
+            key={`cguide-${idx}`}
+            style={
+              g.type === 'v'
+                ? { left: g.x1, top: g.y1, width: 1, height: Math.max(1, g.y2 - g.y1) }
+                : { left: g.x1, top: g.y1, width: Math.max(1, g.x2 - g.x1), height: 1 }
+            }
+            className="fixed z-40 pointer-events-none bg-blue-500/80 shadow-[0_0_6px_rgba(37,99,235,0.45)]"
+          />
+        ))}
 
       {/* Marquee Selection Box */}
       {marquee && (
