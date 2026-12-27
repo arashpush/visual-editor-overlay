@@ -71,6 +71,7 @@ export default function VisualEditorOverlay({
   initialEditMode = true,
   commandRef = null,
   onUiStateChange = null,
+  viewportInfo = null,
 }) {
   const [editMode, setEditMode] = useState(initialEditMode);
   const [showGrid, setShowGrid] = useState(false);
@@ -109,6 +110,38 @@ export default function VisualEditorOverlay({
   const isEditorUi = (node) => {
     if (!node || node.nodeType !== 1 || typeof node.closest !== 'function') return true;
     return Boolean(node.closest('[data-visual-editor-ui="true"]'));
+  };
+
+  const getReactSourceInfo = (el) => {
+    try {
+      if (!el) return null;
+      const fiberKey = Object.keys(el).find(
+        (k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')
+      );
+      let fiber = fiberKey ? el[fiberKey] : null;
+      let steps = 0;
+      while (fiber && steps < 12) {
+        const src = fiber._debugSource;
+        const name =
+          typeof fiber.type === 'function'
+            ? fiber.type.displayName || fiber.type.name
+            : typeof fiber.type === 'object' && fiber.type?.render
+              ? fiber.type.render.displayName || fiber.type.render.name
+              : null;
+        if (src || (name && /^[A-Z]/.test(name))) {
+          return {
+            component: name || undefined,
+            fileName: src?.fileName || undefined,
+            lineNumber: src?.lineNumber || undefined,
+          };
+        }
+        fiber = fiber.return;
+        steps += 1;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
   };
 
   const getUniqueSelector = (el) => {
@@ -855,6 +888,9 @@ export default function VisualEditorOverlay({
         const sectionEl = attachEl?.closest?.('section, header, footer');
         const headingEl = sectionEl ? sectionEl.querySelector('h1, h2, h3') : null;
         const hostPt = toHostPoint(cx, cy);
+        const vp = viewportInfo
+          ? { variant: viewportInfo.variant || 'universal', width: viewportInfo.width, height: viewportInfo.height }
+          : { variant: 'desktop', width: targetWin.innerWidth, height: targetWin.innerHeight };
         setActiveCommentId(null);
         setCommentDraft({
           docX: Math.round(cx + targetWin.scrollX),
@@ -862,6 +898,8 @@ export default function VisualEditorOverlay({
           elId,
           relX,
           relY,
+          viewport: vp,
+          reactSource: getReactSourceInfo(attachEl),
           region: cd.moved
             ? {
                 width: Math.round(Math.abs(cd.curX - cd.startX)),
@@ -1320,6 +1358,8 @@ export default function VisualEditorOverlay({
           elId: commentDraft.elId || null,
           relX: commentDraft.relX ?? 0.5,
           relY: commentDraft.relY ?? 0.5,
+          viewport: commentDraft.viewport || null,
+          reactSource: commentDraft.reactSource || null,
           region: commentDraft.region || null,
           resolved: false,
           target: commentDraft.target,
@@ -1369,6 +1409,7 @@ export default function VisualEditorOverlay({
     return {
       type: 'VISUAL_EDITOR_PATCH_V1',
       page: pageLabel,
+      viewport: viewportInfo || undefined,
       title: document.title || pageLabel,
       generatedAt: new Date().toISOString(),
       groups: Object.entries(groups).map(([groupId, memberIds]) => ({
@@ -1382,12 +1423,14 @@ export default function VisualEditorOverlay({
       comments: openComments.map((c) => ({
         id: c.id,
         comment: c.text,
+        viewport: c.viewport || viewportInfo || undefined,
         target: c.target,
+        reactSource: c.reactSource || undefined,
         section: c.section,
         position: { x: c.docX, y: c.docY },
       })),
     };
-  }, [editsMap, groups, openComments, pageLabel, findGroupForId]);
+  }, [editsMap, groups, openComments, pageLabel, findGroupForId, viewportInfo]);
 
   const buildPatchCode = () => JSON.stringify(buildPatchPayload(), null, 2);
 
@@ -1804,9 +1847,16 @@ export default function VisualEditorOverlay({
             {isActive && (
               <div className="mt-2 w-64 rounded-2xl bg-white text-slate-900 p-3.5 shadow-2xl border border-slate-200 text-left">
                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="text-[11px] font-bold text-slate-700">
-                    Comment #{idx + 1} • &lt;{c.target?.tag || 'el'}&gt;
-                  </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[11px] font-bold text-slate-700 truncate">
+                      Comment #{idx + 1} • &lt;{c.target?.tag || 'el'}&gt;
+                    </span>
+                    {c.viewport && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-[9.5px] font-mono text-slate-500 shrink-0">
+                        {c.viewport.variant} {c.viewport.width}×{c.viewport.height}
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => setActiveCommentId(null)}

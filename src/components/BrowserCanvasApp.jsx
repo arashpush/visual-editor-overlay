@@ -121,15 +121,34 @@ function TipBtn({ tooltip, children, className = '', ...props }) {
 }
 
 export default function BrowserCanvasApp() {
-  const [frames, setFrames] = useState([]);
-  const [groups, setGroups] = useState([]);
+  const initialWorkspace = (() => {
+    try {
+      const raw = localStorage.getItem('visuai_workspace_v1');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  const [frames, setFrames] = useState(() =>
+    Array.isArray(initialWorkspace?.frames) ? initialWorkspace.frames : []
+  );
+  const [groups, setGroups] = useState(() =>
+    Array.isArray(initialWorkspace?.groups) ? initialWorkspace.groups : []
+  );
   const [activeFrameId, setActiveFrameId] = useState(null);
   const [enteringFrameId, setEnteringFrameId] = useState(null);
   const [exitingFrame, setExitingFrame] = useState(false);
   const [urlInput, setUrlInput] = useState('');
   const [frameUrlInput, setFrameUrlInput] = useState('');
-  const [canvasScale, setCanvasScale] = useState(0.45);
-  const [pan, setPan] = useState({ x: 60, y: 110 });
+  const [canvasScale, setCanvasScale] = useState(() =>
+    typeof initialWorkspace?.canvasScale === 'number' ? initialWorkspace.canvasScale : 0.45
+  );
+  const [pan, setPan] = useState(() =>
+    initialWorkspace?.pan && typeof initialWorkspace.pan.x === 'number'
+      ? initialWorkspace.pan
+      : { x: 60, y: 110 }
+  );
   const [altHeld, setAltHeld] = useState(false);
   const [marquee, setMarquee] = useState(null);
   const [groupPrompt, setGroupPrompt] = useState(null);
@@ -160,9 +179,35 @@ export default function BrowserCanvasApp() {
   const editorCmdRef = useRef(null);
   const [iframeRoot, setIframeRoot] = useState(null);
   const [hasSameOriginDom, setHasSameOriginDom] = useState(false);
-  const idCounterRef = useRef(1);
-  const familyCounterRef = useRef(1);
-  const groupCounterRef = useRef(1);
+  const idCounterRef = useRef(
+    (initialWorkspace?.frames?.length || 0) + 10
+  );
+  const familyCounterRef = useRef(
+    (initialWorkspace?.frames?.length || 0) + 10
+  );
+  const groupCounterRef = useRef(
+    (initialWorkspace?.groups?.length || 0) + 10
+  );
+  const canvasHistoryRef = useRef([]);
+
+  const pushCanvasUndo = () => {
+    canvasHistoryRef.current.push({
+      frames: JSON.parse(JSON.stringify(frames)),
+      groups: JSON.parse(JSON.stringify(groups)),
+    });
+    if (canvasHistoryRef.current.length > 30) canvasHistoryRef.current.shift();
+  };
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'visuai_workspace_v1',
+        JSON.stringify({ frames, groups, pan, canvasScale })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [frames, groups, pan, canvasScale]);
 
   const activeFrame = frames.find((f) => f.id === activeFrameId) || null;
 
@@ -173,6 +218,23 @@ export default function BrowserCanvasApp() {
         e.preventDefault();
         setActiveFrameId(null);
         setIframeRoot(null);
+        return;
+      }
+      if (
+        !activeFrameId &&
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'z'
+      ) {
+        const active = document.activeElement;
+        const isTyping =
+          active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA');
+        if (!isTyping && canvasHistoryRef.current.length > 0) {
+          e.preventDefault();
+          const snap = canvasHistoryRef.current.pop();
+          setFrames(snap.frames);
+          setGroups(snap.groups);
+        }
       }
     };
     const onKeyUp = (e) => {
@@ -307,6 +369,7 @@ export default function BrowserCanvasApp() {
   const handleCreateFrame = (rawUrl) => {
     const url = normalizeUrl(rawUrl);
     if (!url) return;
+    pushCanvasUndo();
     addToUrlHistory(url);
     const id = `frame-${idCounterRef.current++}`;
     const familyId = `family-${familyCounterRef.current++}`;
@@ -336,6 +399,7 @@ export default function BrowserCanvasApp() {
   };
 
   const handleDeleteFrame = (id) => {
+    pushCanvasUndo();
     setDeletingFrameIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setTimeout(() => {
       setFrames((prev) => prev.filter((item) => item.id !== id));
@@ -684,19 +748,11 @@ export default function BrowserCanvasApp() {
               boxShadow: capsuleShadow,
               width: isAnyEntering ? 'min(920px, 94vw)' : exitingFrame ? 'min(470px, 94vw)' : undefined,
             }}
-            className="w-fit max-w-[96vw] rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 pl-2.5 pr-2 py-1.5 inline-flex items-center gap-2 transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            className={`w-fit max-w-[96vw] bg-white/95 backdrop-blur-xl border border-slate-900/10 px-2.5 py-1.5 flex flex-col transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden ${
+              historyMenuOpen ? 'rounded-[24px]' : 'rounded-full'
+            }`}
           >
-            {/* History Button */}
-            <TipBtn
-              tooltip="URL History"
-              onClick={() => setHistoryMenuOpen((v) => !v)}
-              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                historyMenuOpen ? 'bg-slate-900/10 text-slate-900' : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
-              }`}
-            >
-              <History size={16} />
-            </TipBtn>
-
+            <div className="inline-flex items-center gap-2">
             {activeFrame ? (
               <div
                 className={`visuai-capsule-in inline-flex items-center gap-2 transition-opacity duration-100 ${
@@ -788,7 +844,7 @@ export default function BrowserCanvasApp() {
                 </div>
 
                 <form
-                  className="w-[210px] sm:w-[280px] flex items-center"
+                  className="w-[220px] sm:w-[300px] h-8 rounded-full bg-slate-900/5 flex items-center pl-3.5 pr-1 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/30 transition-all"
                   onSubmit={(e) => {
                     e.preventDefault();
                     const nextUrl = normalizeUrl(frameUrlInput);
@@ -800,8 +856,19 @@ export default function BrowserCanvasApp() {
                     type="text"
                     value={frameUrlInput}
                     onChange={(e) => setFrameUrlInput(e.target.value)}
-                    className="w-full h-8 rounded-full bg-slate-900/5 px-3.5 text-[12.5px] text-slate-900 outline-none focus:bg-white focus:ring-2 focus:ring-blue-500/30"
+                    className="flex-1 h-7 bg-transparent text-[12.5px] text-slate-900 outline-none"
                   />
+                  <TipBtn
+                    tooltip={historyMenuOpen ? 'Close History' : 'URL History'}
+                    onClick={() => setHistoryMenuOpen((v) => !v)}
+                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                      historyMenuOpen
+                        ? 'bg-slate-900/10 text-slate-900'
+                        : 'text-slate-500 hover:bg-slate-900/5 hover:text-slate-900'
+                    }`}
+                  >
+                    {historyMenuOpen ? <X size={13} /> : <History size={13} />}
+                  </TipBtn>
                 </form>
 
                 <div className="flex items-center gap-1">
@@ -965,6 +1032,17 @@ export default function BrowserCanvasApp() {
                     className="flex-1 h-8 bg-transparent text-[13px] text-slate-900 placeholder:text-slate-400 outline-none"
                   />
                   <TipBtn
+                    tooltip={historyMenuOpen ? 'Close History' : 'URL History'}
+                    onClick={() => setHistoryMenuOpen((v) => !v)}
+                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                      historyMenuOpen
+                        ? 'bg-slate-900/10 text-slate-900'
+                        : 'text-slate-500 hover:bg-slate-900/5 hover:text-slate-900'
+                    }`}
+                  >
+                    {historyMenuOpen ? <X size={14} /> : <History size={14} />}
+                  </TipBtn>
+                  <TipBtn
                     tooltip="Launch Frame"
                     type="submit"
                     className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
@@ -974,19 +1052,18 @@ export default function BrowserCanvasApp() {
                 </form>
               </div>
             )}
-          </header>
+            </div>
 
-          {/* URL History Dropdown Popover */}
-          {historyMenuOpen && (
+            {/* Expanding Inside-Capsule URL History */}
             <div
-              style={{
-                boxShadow:
-                  '0 4px 12px rgba(15,23,42,0.06), 0 20px 44px rgba(15,23,42,0.14)',
-              }}
-              className="absolute left-0 top-full mt-2 w-[320px] rounded-2xl bg-white/95 backdrop-blur-xl border border-slate-900/10 p-2 z-[70]"
+              className={`transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden ${
+                historyMenuOpen ? 'max-h-64 opacity-100 mt-2 pt-2 border-t border-slate-900/10' : 'max-h-0 opacity-0'
+              }`}
             >
-              <div className="flex items-center justify-between px-2 py-1.5 border-b border-slate-900/5 mb-1">
-                <span className="text-[11.5px] font-bold text-slate-700">URL History</span>
+              <div className="flex items-center justify-between px-2 pb-1.5">
+                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  URL History
+                </span>
                 {urlHistory.length > 0 && (
                   <button
                     type="button"
@@ -1006,11 +1083,11 @@ export default function BrowserCanvasApp() {
                 )}
               </div>
               {urlHistory.length === 0 ? (
-                <div className="py-4 text-center text-[12px] text-slate-400">
+                <div className="py-3 text-center text-[12px] text-slate-400">
                   No visited URLs yet.
                 </div>
               ) : (
-                <div className="max-h-56 overflow-y-auto flex flex-col gap-0.5">
+                <div className="max-h-48 overflow-y-auto flex flex-col gap-0.5 pr-1">
                   {urlHistory.map((u) => (
                     <button
                       key={u}
@@ -1031,7 +1108,7 @@ export default function BrowserCanvasApp() {
                 </div>
               )}
             </div>
-          )}
+          </header>
 
           {/* 3 Compact Feature & How-It-Works Cards (Empty State Only) */}
           {isCenteredEmpty && !historyMenuOpen && (
@@ -1153,6 +1230,11 @@ export default function BrowserCanvasApp() {
             <VisualEditorOverlay
               rootRef={overlayRootRef}
               pageLabel={activeFrame.url}
+              viewportInfo={{
+                variant: activeFrame.variant || 'universal',
+                width: activeFrame.width,
+                height: activeFrame.height,
+              }}
               hideConsole={true}
               initialEditMode={false}
               commandRef={editorCmdRef}
