@@ -89,6 +89,18 @@ function normalizeUrl(raw) {
   return `https://${trimmed}`;
 }
 
+function getIframeSrc(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (import.meta.env.DEV && parsed.origin !== window.location.origin) {
+      return `/visual-editor-overlay/__proxy?url=${encodeURIComponent(rawUrl)}`;
+    }
+  } catch {
+    // ignore
+  }
+  return rawUrl;
+}
+
 function TipBtn({ tooltip, children, className = '', ...props }) {
   return (
     <div className="relative group/tip inline-flex">
@@ -487,11 +499,18 @@ export default function BrowserCanvasApp() {
       >
         <style>{`
           @keyframes frameEnterMotion {
-            from { opacity: 0; transform: scale(0.96); }
+            from { opacity: 0; transform: scale(0.95); }
             to { opacity: 1; transform: scale(1); }
+          }
+          @keyframes frameExitMotion {
+            from { opacity: 1; transform: scale(1); }
+            to { opacity: 0; transform: scale(0.92); }
           }
           .visuai-frame-enter {
             animation: frameEnterMotion 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+          }
+          .visuai-frame-exit {
+            animation: frameExitMotion 0.21s cubic-bezier(0.22, 1, 0.36, 1) forwards;
           }
         `}</style>
 
@@ -543,16 +562,12 @@ export default function BrowserCanvasApp() {
               <TipBtn
                 tooltip="Reload"
                 onClick={() => {
-                  if (iframeRef.current) iframeRef.current.src = activeFrame.url;
+                  if (iframeRef.current) iframeRef.current.src = getIframeSrc(activeFrame.url);
                 }}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
               >
                 <RotateCw size={15} />
               </TipBtn>
-              <div className="w-px h-4 bg-slate-900/10 mx-1" />
-              <span className="text-[12.5px] font-semibold text-slate-900 max-w-[140px] truncate">
-                {activeFrame.title}
-              </span>
             </div>
 
             {/* Center: URL Input */}
@@ -734,8 +749,8 @@ export default function BrowserCanvasApp() {
 
         {/* Centered Resizable Frame Stage with Name Above */}
         <div
-          className={`visuai-frame-enter flex-1 w-full flex flex-col items-center justify-center p-4 overflow-hidden transition-all duration-200 ease-out ${
-            exitingFrame ? 'scale-95 opacity-0' : ''
+          className={`flex-1 w-full flex flex-col items-center justify-center p-4 overflow-hidden ${
+            exitingFrame ? 'visuai-frame-exit' : 'visuai-frame-enter'
           }`}
         >
           <div className="mb-2 flex items-center gap-2 text-[12px]">
@@ -762,7 +777,7 @@ export default function BrowserCanvasApp() {
             <div className="relative w-full h-full overflow-hidden rounded-[10px]">
               <iframe
                 ref={iframeRef}
-                src={activeFrame.url}
+                src={getIframeSrc(activeFrame.url)}
                 onLoad={handleIframeLoad}
                 title={activeFrame.title}
                 style={{
@@ -1245,7 +1260,7 @@ export default function BrowserCanvasApp() {
               className="flex-1 relative overflow-hidden rounded-b-[18px] bg-slate-50 cursor-grab active:cursor-grabbing flex items-center justify-center"
             >
               <iframe
-                src={f.url}
+                src={getIframeSrc(f.url)}
                 title={f.title}
                 style={{
                   width: f.width,
