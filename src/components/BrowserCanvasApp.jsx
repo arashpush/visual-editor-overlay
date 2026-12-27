@@ -748,9 +748,7 @@ export default function BrowserCanvasApp() {
               boxShadow: capsuleShadow,
               width: isAnyEntering ? 'min(920px, 94vw)' : exitingFrame ? 'min(470px, 94vw)' : undefined,
             }}
-            className={`w-fit max-w-[96vw] bg-white/95 backdrop-blur-xl border border-slate-900/10 px-2.5 py-1.5 flex flex-col transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden ${
-              historyMenuOpen ? 'rounded-[24px]' : 'rounded-full'
-            }`}
+            className="relative z-20 w-fit max-w-[96vw] rounded-[24px] bg-white/95 backdrop-blur-xl border border-slate-900/10 px-2.5 py-1.5 flex flex-col transition-[width,box-shadow] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
           >
             <div className="inline-flex items-center gap-2">
             {activeFrame ? (
@@ -1009,11 +1007,11 @@ export default function BrowserCanvasApp() {
               </div>
             ) : (
               <div
-                className={`inline-flex items-center gap-3 transition-opacity duration-100 ${
+                className={`inline-flex items-center gap-3 pl-2 transition-opacity duration-100 ${
                   isAnyEntering ? 'opacity-0' : 'opacity-100'
                 }`}
               >
-                <span className="text-[13.5px] font-extrabold tracking-wider text-slate-900 shrink-0">
+                <span className="text-[13.5px] font-extrabold tracking-wider text-slate-900 shrink-0 pl-0.5">
                   VISUAI
                 </span>
 
@@ -1110,10 +1108,10 @@ export default function BrowserCanvasApp() {
             </div>
           </header>
 
-          {/* 3 Compact Feature & How-It-Works Cards (Empty State Only) */}
-          {isCenteredEmpty && !historyMenuOpen && (
-            <div className="mt-7 grid grid-cols-1 sm:grid-cols-3 gap-3 w-[min(740px,92vw)] pointer-events-auto">
-              <div className="rounded-2xl bg-white/85 backdrop-blur-md border border-slate-900/[0.07] p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
+          {/* 3 Compact Feature & How-It-Works Cards (Empty State Only, stays behind expanding history) */}
+          {isCenteredEmpty && (
+            <div className="absolute top-[64px] left-1/2 -translate-x-1/2 z-10 grid grid-cols-1 sm:grid-cols-3 gap-3 w-[min(740px,92vw)] pointer-events-auto">
+              <div className="rounded-2xl bg-white/90 backdrop-blur-md border border-slate-900/10 p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
                 <div className="w-7 h-7 rounded-xl bg-slate-900/5 text-slate-700 flex items-center justify-center mb-2">
                   <Layers size={15} />
                 </div>
@@ -1124,7 +1122,7 @@ export default function BrowserCanvasApp() {
                   Launch websites or local ports side-by-side, resize viewports, and organize frames.
                 </p>
               </div>
-              <div className="rounded-2xl bg-white/85 backdrop-blur-md border border-slate-900/[0.07] p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
+              <div className="rounded-2xl bg-white/90 backdrop-blur-md border border-slate-900/10 p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
                 <div className="w-7 h-7 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-2">
                   <Pencil size={15} />
                 </div>
@@ -1135,7 +1133,7 @@ export default function BrowserCanvasApp() {
                   Click into any frame and turn on Edit Mode to move, resize, rotate, or edit text.
                 </p>
               </div>
-              <div className="rounded-2xl bg-white/85 backdrop-blur-md border border-slate-900/[0.07] p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
+              <div className="rounded-2xl bg-white/90 backdrop-blur-md border border-slate-900/10 p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
                 <div className="w-7 h-7 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mb-2">
                   <MessageSquare size={15} />
                 </div>
@@ -1470,7 +1468,7 @@ export default function BrowserCanvasApp() {
                 boxShadow:
                   '0 2px 6px rgba(15,23,42,0.04), 0 10px 24px rgba(15,23,42,0.07), 0 26px 56px rgba(15,23,42,0.10)',
               }}
-              className="relative z-[5] w-full h-full rounded-[18px] bg-white border-[1.5px] border-transparent group-hover:border-blue-600/55 flex flex-col transition-colors duration-150"
+              className="relative z-[5] w-full h-full rounded-[18px] bg-white border border-slate-900/10 group-hover:border-blue-600/55 flex flex-col transition-colors duration-150"
             >
 
             {/* 2-line Header */}
