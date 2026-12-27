@@ -30,7 +30,83 @@ function visuaiProxyPlugin() {
 
           if (contentType.includes('text/html')) {
             let html = await upstream.text();
-            const baseTag = `<base href="${target}" />`;
+            const finalUrl = upstream.url || target;
+            const finalUrlObj = new URL(finalUrl);
+            // Strip meta CSP tags that could block our navigation bridge script inside the proxied frame
+            html = html.replace(/<meta[^>]*http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi, '');
+            const navScript = `<script>(function(){
+              var baseOrigin = ${JSON.stringify(finalUrlObj.origin)};
+              var proxyOrigin = window.location.origin;
+              var initialPath = ${JSON.stringify(finalUrlObj.pathname + finalUrlObj.search + finalUrlObj.hash)};
+              var toTargetUrl = function(raw) {
+                try {
+                  var u = new URL(raw, baseOrigin + window.location.pathname + window.location.search);
+                  if (u.origin === proxyOrigin) {
+                    return new URL(u.pathname + u.search + u.hash, baseOrigin).href;
+                  }
+                  return u.href;
+                } catch(err) { return raw; }
+              };
+              var toSafeHistoryUrl = function(url) {
+                if (url === undefined || url === null) return url;
+                try {
+                  var target = toTargetUrl(String(url));
+                  var u = new URL(target);
+                  return proxyOrigin + u.pathname + u.search + u.hash;
+                } catch(err) { return url; }
+              };
+
+              try {
+                window.__visuaiOrigReplaceState = history.replaceState.bind(history);
+                window.__visuaiOrigPushState = history.pushState.bind(history);
+                window.__visuaiOrigReplaceState(history.state, '', proxyOrigin + initialPath);
+              } catch(err) {}
+
+              var notifySync = function() {
+                try {
+                  var full = baseOrigin + window.location.pathname + window.location.search + window.location.hash;
+                  window.parent.postMessage({ type: 'VISUAI_URL_SYNC', url: full }, '*');
+                } catch(err) {}
+              };
+
+              if (window.__visuaiOrigPushState) {
+                history.pushState = function(state, title, url) {
+                  var res = window.__visuaiOrigPushState(state, title, toSafeHistoryUrl(url));
+                  notifySync();
+                  return res;
+                };
+              }
+              if (window.__visuaiOrigReplaceState) {
+                history.replaceState = function(state, title, url) {
+                  var res = window.__visuaiOrigReplaceState(state, title, toSafeHistoryUrl(url));
+                  notifySync();
+                  return res;
+                };
+              }
+              window.addEventListener('popstate', notifySync);
+              window.addEventListener('hashchange', notifySync);
+
+              window.open = function(u) {
+                if (u) window.parent.postMessage({ type: 'VISUAI_NAVIGATE', url: toTargetUrl(u) }, '*');
+                return null;
+              };
+
+              // Bubble phase: let SPA routers (React Router, etc.) handle same-origin clicks first;
+              // if not prevented by SPA router, intercept and load via proxy!
+              document.addEventListener('click', function(e) {
+                if (window.__visuaiBlockNav) return;
+                if (e.defaultPrevented) return;
+                var el = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+                var a = el && el.closest ? el.closest('a[href]') : null;
+                if (!a) return;
+                var raw = a.getAttribute('href') || '';
+                if (!raw || raw.startsWith('#') || raw.startsWith('javascript:') || raw.startsWith('mailto:') || raw.startsWith('tel:')) return;
+                e.preventDefault();
+                e.stopPropagation();
+                window.parent.postMessage({ type: 'VISUAI_NAVIGATE', url: toTargetUrl(raw) }, '*');
+              }, false);
+            })();</script>`;
+            const baseTag = `<base href="${finalUrl}" />${navScript}`;
             if (/<head[^>]*>/i.test(html)) {
               html = html.replace(/<head[^>]*>/i, (m) => `${m}${baseTag}`);
             } else {

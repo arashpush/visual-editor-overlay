@@ -85,8 +85,9 @@ export default function VisualEditorOverlay({
   const [exportOpen, setExportOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [commentMode, setCommentMode] = useState(false);
-  const [comments, setComments] = useState([]); // { id, text, docX, docY, resolved, target, section }
+  const [comments, setComments] = useState([]); // { id, text, docX, docY, elId, relX, relY, region, resolved, target, section }
   const [commentDraft, setCommentDraft] = useState(null);
+  const [commentSelectionBox, setCommentSelectionBox] = useState(null);
   const [activeCommentId, setActiveCommentId] = useState(null);
   const [commentsPanelOpen, setCommentsPanelOpen] = useState(false);
   const [commentsTab, setCommentsTab] = useState('open'); // 'open' | 'solved'
@@ -101,6 +102,7 @@ export default function VisualEditorOverlay({
   const idCounterRef = useRef(1);
   const commentCounterRef = useRef(1);
   const dragStateRef = useRef(null);
+  const commentDragRef = useRef(null);
   const historyRef = useRef([]);
   const isApplyingExternalRef = useRef(false);
 
@@ -462,7 +464,7 @@ export default function VisualEditorOverlay({
   }, [commentMode, isStandby, getTargetContext]);
 
   useEffect(() => {
-    const { targetWin } = getTargetContext();
+    const { targetWin, targetDoc, frameEl } = getTargetContext();
     if (!targetWin) return undefined;
     const refresh = () => {
       if (selectedIds.length === 1) {
@@ -473,9 +475,15 @@ export default function VisualEditorOverlay({
     };
     targetWin.addEventListener('scroll', refresh, { passive: true });
     window.addEventListener('resize', refresh);
+    let ro;
+    if (typeof ResizeObserver !== 'undefined' && (frameEl || targetDoc?.documentElement)) {
+      ro = new ResizeObserver(refresh);
+      ro.observe(frameEl || targetDoc.documentElement);
+    }
     return () => {
       targetWin.removeEventListener('scroll', refresh);
       window.removeEventListener('resize', refresh);
+      if (ro) ro.disconnect();
     };
   }, [selectedIds, computeDistanceGuides, getTargetContext]);
 
@@ -489,6 +497,10 @@ export default function VisualEditorOverlay({
   }, [editMode, selectedIds, computeDistanceGuides]);
 
   useEffect(() => {
+    const { rootEl, targetDoc, targetWin } = getTargetContext();
+    if (targetWin) {
+      targetWin.__visuaiBlockNav = Boolean(!isStandby && (editMode || commentMode));
+    }
     if (isStandby || (!editMode && !commentMode)) {
       setHoveredRect(null);
       setSnapGuides([]);
@@ -496,11 +508,26 @@ export default function VisualEditorOverlay({
       return;
     }
 
-    const { rootEl, targetDoc, targetWin } = getTargetContext();
     if (!rootEl || !targetDoc || !targetWin) return undefined;
 
     const handleMouseMove = (e) => {
       if (commentMode) {
+        if (commentDragRef.current) {
+          const cd = commentDragRef.current;
+          cd.curX = e.clientX;
+          cd.curY = e.clientY;
+          if (!cd.moved && Math.hypot(e.clientX - cd.startX, e.clientY - cd.startY) >= 6) {
+            cd.moved = true;
+          }
+          if (cd.moved) {
+            const left = Math.min(cd.startX, cd.curX);
+            const top = Math.min(cd.startY, cd.curY);
+            const width = Math.abs(cd.curX - cd.startX);
+            const height = Math.abs(cd.curY - cd.startY);
+            setCommentSelectionBox(toHostRect({ left, top, width, height }));
+          }
+          return;
+        }
         const target = targetDoc.elementFromPoint(e.clientX, e.clientY);
         if (!target || isEditorUi(target) || !rootEl.contains(target) || target === rootEl) {
           setHoveredRect(null);
@@ -694,26 +721,15 @@ export default function VisualEditorOverlay({
       if (commentMode) {
         e.preventDefault();
         e.stopPropagation();
-        const sectionEl = target.closest('section, header, footer');
-        const headingEl = sectionEl ? sectionEl.querySelector('h1, h2, h3') : null;
-        const hostPt = toHostPoint(e.clientX, e.clientY);
-        setActiveCommentId(null);
-        setCommentDraft({
-          docX: Math.round(e.clientX + targetWin.scrollX),
-          docY: Math.round(e.clientY + targetWin.scrollY),
-          clientX: hostPt.x,
-          clientY: hostPt.y,
-          text: '',
-          target: {
-            selector: getUniqueSelector(target),
-            tag: target.tagName.toLowerCase(),
-            textSnippet: (target.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 90),
-          },
-          section: {
-            selector: sectionEl ? getUniqueSelector(sectionEl) : '',
-            heading: headingEl ? headingEl.innerText.trim().slice(0, 80) : '',
-          },
-        });
+        commentDragRef.current = {
+          startX: e.clientX,
+          startY: e.clientY,
+          curX: e.clientX,
+          curY: e.clientY,
+          moved: false,
+          target,
+        };
+        setCommentSelectionBox(null);
         return;
       }
 
@@ -810,6 +826,64 @@ export default function VisualEditorOverlay({
     };
 
     const handleMouseUp = () => {
+      if (commentDragRef.current) {
+        const cd = commentDragRef.current;
+        commentDragRef.current = null;
+        setCommentSelectionBox(null);
+
+        const cx = cd.moved ? (cd.startX + cd.curX) / 2 : cd.startX;
+        const cy = cd.moved ? (cd.startY + cd.curY) / 2 : cd.startY;
+        const hitEl = cd.moved
+          ? targetDoc.elementFromPoint(cx, cy) || cd.target
+          : cd.target;
+        const attachEl =
+          hitEl && !isEditorUi(hitEl) && rootEl.contains(hitEl) && hitEl !== rootEl
+            ? hitEl
+            : cd.target;
+
+        const elId = attachEl ? ensureElementId(attachEl) : null;
+        const elRect = attachEl?.getBoundingClientRect?.();
+        const relX =
+          elRect && elRect.width > 0
+            ? Math.min(1, Math.max(0, (cx - elRect.left) / elRect.width))
+            : 0.5;
+        const relY =
+          elRect && elRect.height > 0
+            ? Math.min(1, Math.max(0, (cy - elRect.top) / elRect.height))
+            : 0.5;
+
+        const sectionEl = attachEl?.closest?.('section, header, footer');
+        const headingEl = sectionEl ? sectionEl.querySelector('h1, h2, h3') : null;
+        const hostPt = toHostPoint(cx, cy);
+        setActiveCommentId(null);
+        setCommentDraft({
+          docX: Math.round(cx + targetWin.scrollX),
+          docY: Math.round(cy + targetWin.scrollY),
+          elId,
+          relX,
+          relY,
+          region: cd.moved
+            ? {
+                width: Math.round(Math.abs(cd.curX - cd.startX)),
+                height: Math.round(Math.abs(cd.curY - cd.startY)),
+              }
+            : null,
+          clientX: hostPt.x,
+          clientY: hostPt.y,
+          text: '',
+          target: {
+            selector: attachEl ? getUniqueSelector(attachEl) : '',
+            tag: attachEl?.tagName ? attachEl.tagName.toLowerCase() : 'area',
+            textSnippet: (attachEl?.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 90),
+          },
+          section: {
+            selector: sectionEl ? getUniqueSelector(sectionEl) : '',
+            heading: headingEl ? headingEl.innerText.trim().slice(0, 80) : '',
+          },
+        });
+        return;
+      }
+
       const drag = dragStateRef.current;
       if (!drag) return;
       dragStateRef.current = null;
@@ -1243,6 +1317,10 @@ export default function VisualEditorOverlay({
           text: commentDraft.text.trim(),
           docX: commentDraft.docX,
           docY: commentDraft.docY,
+          elId: commentDraft.elId || null,
+          relX: commentDraft.relX ?? 0.5,
+          relY: commentDraft.relY ?? 0.5,
+          region: commentDraft.region || null,
           resolved: false,
           target: commentDraft.target,
           section: commentDraft.section,
@@ -1472,7 +1550,7 @@ export default function VisualEditorOverlay({
     undoCount,
     editsMap,
     groups,
-    openComments,
+    comments,
     solvedComments.length,
     isStandby,
   ]);
@@ -1672,9 +1750,33 @@ export default function VisualEditorOverlay({
         </div>
       )}
 
+      {/* Comment Drag-Selection Marquee */}
+      {!isStandby && commentSelectionBox && (
+        <div
+          style={{
+            left: commentSelectionBox.left,
+            top: commentSelectionBox.top,
+            width: commentSelectionBox.width,
+            height: commentSelectionBox.height,
+          }}
+          className="fixed z-[9995] pointer-events-none rounded-lg border-2 border-amber-500 bg-amber-400/15 shadow-sm"
+        />
+      )}
+
       {/* Unresolved Comment Pins (Solved comments & standby mode hide canvas overlays) */}
       {!isStandby && openComments.map((c, idx) => {
-        const pt = toHostPoint(c.docX - curTargetWin.scrollX, c.docY - curTargetWin.scrollY);
+        const { targetDoc: pinDoc } = getTargetContext();
+        const boundEl =
+          (c.elId && elRegistryRef.current.get(c.elId)) ||
+          (c.target?.selector && pinDoc ? pinDoc.querySelector(c.target.selector) : null);
+        const boundRect = boundEl?.getBoundingClientRect?.();
+        const pt =
+          boundRect && boundRect.width > 0 && boundRect.height > 0
+            ? toHostPoint(
+                boundRect.left + boundRect.width * (c.relX ?? 0.5),
+                boundRect.top + boundRect.height * (c.relY ?? 0.5)
+              )
+            : toHostPoint(c.docX - curTargetWin.scrollX, c.docY - curTargetWin.scrollY);
         const vx = pt.x;
         const vy = pt.y;
         const isActive = activeCommentId === c.id;

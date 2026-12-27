@@ -18,6 +18,9 @@ import {
   Smartphone,
   Tablet,
   Monitor,
+  History,
+  Trash2,
+  Layers,
 } from 'lucide-react';
 import VisualEditorOverlay from './VisualEditorOverlay';
 
@@ -133,7 +136,17 @@ export default function BrowserCanvasApp() {
   const [editingGroupId, setEditingGroupId] = useState(null);
   const [editingGroupName, setEditingGroupName] = useState('');
   const [openMenuId, setOpenMenuId] = useState(null);
+  const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
+  const [urlHistory, setUrlHistory] = useState(() => {
+    try {
+      const saved = localStorage.getItem('visuai_url_history');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
   const [hoveredFrameId, setHoveredFrameId] = useState(null);
+  const [deletingFrameIds, setDeletingFrameIds] = useState([]);
   const [mousePos, setMousePos] = useState({ x: -9999, y: -9999 });
   const [iframeZoom, setIframeZoom] = useState(1);
   const [editorUi, setEditorUi] = useState({});
@@ -179,6 +192,87 @@ export default function BrowserCanvasApp() {
     }
   }, [activeFrameId, activeFrame?.url]);
 
+  const addToUrlHistory = (url) => {
+    if (!url) return;
+    setUrlHistory((prev) => {
+      const next = [url, ...prev.filter((u) => u !== url)].slice(0, 15);
+      try {
+        localStorage.setItem('visuai_url_history', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const navigateRef = useRef(null);
+  const syncUrlRef = useRef(null);
+
+  const navigateActiveFrameTo = (href) => {
+    if (!href || !activeFrameId) return;
+    addToUrlHistory(href);
+    setFrameUrlInput(href);
+    setFrames((prev) =>
+      prev.map((f) => {
+        if (f.id !== activeFrameId) return f;
+        const hist = Array.isArray(f.history)
+          ? f.history.slice(0, (f.historyIndex ?? 0) + 1)
+          : [f.url];
+        if (hist[hist.length - 1] !== href) {
+          hist.push(href);
+        }
+        return {
+          ...f,
+          url: href,
+          loadedUrl: href,
+          title: href.replace(/^https?:\/\//i, '').slice(0, 32),
+          history: hist,
+          historyIndex: hist.length - 1,
+        };
+      })
+    );
+  };
+  navigateRef.current = navigateActiveFrameTo;
+
+  const syncActiveFrameUrl = (href) => {
+    if (!href || !activeFrameId) return;
+    addToUrlHistory(href);
+    setFrameUrlInput(href);
+    setFrames((prev) =>
+      prev.map((f) => {
+        if (f.id !== activeFrameId) return f;
+        if (f.url === href) return f;
+        const hist = Array.isArray(f.history)
+          ? f.history.slice(0, (f.historyIndex ?? 0) + 1)
+          : [f.url];
+        if (hist[hist.length - 1] !== href) {
+          hist.push(href);
+        }
+        return {
+          ...f,
+          url: href,
+          title: href.replace(/^https?:\/\//i, '').slice(0, 32),
+          history: hist,
+          historyIndex: hist.length - 1,
+        };
+      })
+    );
+  };
+  syncUrlRef.current = syncActiveFrameUrl;
+
+  // Listen for VISUAI_NAVIGATE / VISUAI_URL_SYNC postMessage from proxied iframes
+  useEffect(() => {
+    const onMsg = (e) => {
+      if (e.data?.type === 'VISUAI_NAVIGATE' && typeof e.data.url === 'string') {
+        navigateRef.current?.(e.data.url);
+      } else if (e.data?.type === 'VISUAI_URL_SYNC' && typeof e.data.url === 'string') {
+        syncUrlRef.current?.(e.data.url);
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
+
   const enterFrameWithMotion = (id) => {
     if (enteringFrameId) return;
     setEnteringFrameId(id);
@@ -213,24 +307,40 @@ export default function BrowserCanvasApp() {
   const handleCreateFrame = (rawUrl) => {
     const url = normalizeUrl(rawUrl);
     if (!url) return;
-    const idx = frames.length;
+    addToUrlHistory(url);
     const id = `frame-${idCounterRef.current++}`;
     const familyId = `family-${familyCounterRef.current++}`;
-    const newFrame = {
-      id,
-      familyId,
-      variant: 'universal',
-      title: url.replace(/^https?:\/\//i, '').slice(0, 32),
-      url,
-      history: [url],
-      historyIndex: 0,
-      x: snapToGrid(120 + (idx % 3) * 432),
-      y: snapToGrid(120 + Math.floor(idx / 3) * 336),
-      width: 1120,
-      height: 700,
-    };
-    setFrames((prev) => resolveFrameCollisions([...prev, newFrame], id));
+    setFrames((prev) => {
+      const nextX =
+        prev.length === 0
+          ? snapToGrid(120)
+          : snapToGrid(Math.max(...prev.map((f) => f.x + f.width)) + 48);
+      const nextY = prev.length === 0 ? snapToGrid(120) : prev[0].y;
+      const newFrame = {
+        id,
+        familyId,
+        variant: 'universal',
+        title: url.replace(/^https?:\/\//i, '').slice(0, 32),
+        url,
+        loadedUrl: url,
+        history: [url],
+        historyIndex: 0,
+        x: nextX,
+        y: nextY,
+        width: 1120,
+        height: 700,
+      };
+      return resolveFrameCollisions([...prev, newFrame], id);
+    });
     setUrlInput('');
+  };
+
+  const handleDeleteFrame = (id) => {
+    setDeletingFrameIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setTimeout(() => {
+      setFrames((prev) => prev.filter((item) => item.id !== id));
+      setDeletingFrameIds((prev) => prev.filter((item) => item !== id));
+    }, 200);
   };
 
   const handleCloneFrame = (src, preset) => {
@@ -422,47 +532,6 @@ export default function BrowserCanvasApp() {
     }
   };
 
-  // Allow clicking links inside proxied/same-origin website when in Browse Mode (neither Edit nor Comment active)
-  useEffect(() => {
-    if (!hasSameOriginDom || !iframeRef.current?.contentDocument) return undefined;
-    const doc = iframeRef.current.contentDocument;
-    const onLinkClick = (e) => {
-      if (editorUi.editMode || editorUi.commentMode) return;
-      const anchor = e.target?.closest?.('a[href]');
-      if (!anchor) return;
-      const rawHref = anchor.getAttribute('href') || '';
-      if (!rawHref || rawHref.startsWith('javascript:') || rawHref.startsWith('#')) return;
-      const href = anchor.href;
-      if (!href) return;
-
-      // Always keep navigation inside the frame (never open external tab)
-      e.preventDefault();
-      e.stopPropagation();
-
-      if (activeFrame) {
-        setFrames((prev) =>
-          prev.map((f) => {
-            if (f.id !== activeFrame.id) return f;
-            const hist = Array.isArray(f.history)
-              ? f.history.slice(0, (f.historyIndex ?? 0) + 1)
-              : [f.url];
-            hist.push(href);
-            return { ...f, url: href, history: hist, historyIndex: hist.length - 1 };
-          })
-        );
-        setFrameUrlInput(href);
-      }
-    };
-    doc.addEventListener('click', onLinkClick, true);
-    return () => {
-      try {
-        doc.removeEventListener('click', onLinkClick, true);
-      } catch {
-        // ignore
-      }
-    };
-  }, [hasSameOriginDom, iframeRoot, editorUi.editMode, editorUi.commentMode, activeFrame?.id]);
-
   const startStageResize = (e, axis) => {
     if (!activeFrame) return;
     e.preventDefault();
@@ -523,499 +592,609 @@ export default function BrowserCanvasApp() {
     window.addEventListener('mouseup', onUp);
   };
 
-  if (activeFrame) {
-    const fw = Math.min(window.innerWidth - 48, Math.max(320, activeFrame.width));
-    const fh = Math.min(window.innerHeight - 140, Math.max(320, activeFrame.height));
-    const isEditActive = Boolean(editorUi.editMode && !editorUi.commentMode);
-    const isCommentActive = Boolean(editorUi.commentMode);
-
-    const capsuleShadow = isCommentActive
-      ? '0 2px 4px rgba(245,158,11,0.10), 0 8px 18px rgba(245,158,11,0.18), 0 20px 42px rgba(245,158,11,0.14)'
-      : isEditActive
-        ? '0 2px 4px rgba(37,99,235,0.08), 0 8px 18px rgba(37,99,235,0.15), 0 20px 42px rgba(37,99,235,0.12)'
-        : '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10)';
-
-    return (
-      <div
-        style={{
-          backgroundColor: '#f3f5f8',
-          backgroundImage: 'radial-gradient(rgba(15, 23, 42, 0.17) 1.2px, transparent 1.2px)',
-          backgroundSize: exitingFrame
-            ? `${Math.max(8, GRID_STEP * canvasScale)}px ${Math.max(8, GRID_STEP * canvasScale)}px`
-            : '24px 24px',
-          backgroundPosition: exitingFrame ? `${pan.x}px ${pan.y}px` : '0px 0px',
-          transition: exitingFrame
-            ? 'background-size 210ms cubic-bezier(0.22,1,0.36,1), background-position 210ms cubic-bezier(0.22,1,0.36,1)'
-            : 'none',
-        }}
-        className="fixed inset-0 flex flex-col items-center overflow-hidden"
-      >
-        <style>{`
-          @keyframes frameEnterMotion {
-            from { opacity: 0; transform: scale(0.95); }
-            to { opacity: 1; transform: scale(1); }
-          }
-          @keyframes frameExitMotion {
-            from { opacity: 1; transform: scale(1); }
-            to { opacity: 0; transform: scale(0.92); }
-          }
-          @keyframes capsuleContentIn {
-            from { opacity: 0; transform: scale(0.98); }
-            to { opacity: 1; transform: scale(1); }
-          }
-          .visuai-frame-enter {
-            animation: frameEnterMotion 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-          }
-          .visuai-frame-exit {
-            animation: frameExitMotion 0.21s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-          }
-          .visuai-capsule-in {
-            animation: capsuleContentIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-          }
-        `}</style>
-
-        {/* Top Large Floating White Capsule (fit-content, reverse morph on exit) */}
-        <div className="w-full px-4 pt-3 z-50 flex justify-center shrink-0">
-          <header
-            style={{
-              boxShadow: capsuleShadow,
-              width: exitingFrame ? 'min(470px, 94vw)' : undefined,
-            }}
-            className="w-fit max-w-[96vw] rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 pl-3 pr-2 py-1.5 inline-flex items-center gap-2 transition-all duration-200 ease-out"
-          >
-            <div
-              className={`visuai-capsule-in inline-flex items-center gap-2 transition-opacity duration-100 ${
-                exitingFrame ? 'opacity-0' : 'opacity-100'
-              }`}
-            >
-            {/* Left: Back to Canvas + Nav + Frame Title */}
-            <div className="flex items-center gap-1">
-              <TipBtn
-                tooltip="Back to Canvas (Cmd+Shift+O)"
-                onClick={exitFrameWithMotion}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
-              >
-                <LayoutGrid size={16} />
-              </TipBtn>
-              <div className="w-px h-4 bg-slate-900/10 mx-0.5" />
-              <TipBtn
-                tooltip="Back (Website)"
-                onClick={() => {
-                  try {
-                    iframeRef.current?.contentWindow?.history.back();
-                  } catch {
-                    // ignore
-                  }
-                }}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
-              >
-                <ArrowLeft size={16} />
-              </TipBtn>
-              <TipBtn
-                tooltip="Forward (Website)"
-                onClick={() => {
-                  try {
-                    iframeRef.current?.contentWindow?.history.forward();
-                  } catch {
-                    // ignore
-                  }
-                }}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
-              >
-                <ArrowRight size={16} />
-              </TipBtn>
-              <TipBtn
-                tooltip="Reload"
-                onClick={() => {
-                  if (iframeRef.current) iframeRef.current.src = getIframeSrc(activeFrame.url);
-                }}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
-              >
-                <RotateCw size={15} />
-              </TipBtn>
-            </div>
-
-            {/* Center: URL Input */}
-            <form
-              className="w-[220px] sm:w-[300px] flex items-center"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const nextUrl = normalizeUrl(frameUrlInput);
-                if (!nextUrl) return;
-                setFrames((prev) =>
-                  prev.map((f) => {
-                    if (f.id !== activeFrame.id) return f;
-                    const hist = Array.isArray(f.history) ? f.history.slice(0, (f.historyIndex ?? 0) + 1) : [f.url];
-                    hist.push(nextUrl);
-                    return { ...f, url: nextUrl, history: hist, historyIndex: hist.length - 1 };
-                  })
-                );
-              }}
-            >
-              <input
-                type="text"
-                value={frameUrlInput}
-                onChange={(e) => setFrameUrlInput(e.target.value)}
-                className="w-full h-8 rounded-full bg-slate-900/5 px-3.5 text-[12.5px] text-slate-900 outline-none focus:bg-white focus:ring-2 focus:ring-blue-500/30"
-              />
-            </form>
-
-            {/* Right: Presets + Zoom + Clean Editor Controls + Primary Copy Patch CTA */}
-            <div className="flex items-center gap-1">
-              <TipBtn
-                tooltip="Mobile (390×844)"
-                onClick={() => applyFramePreset(390, 844, 'mobile')}
-                className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                  activeFrame.width === 390 && activeFrame.height === 844
-                    ? 'bg-slate-900/10 text-slate-900'
-                    : 'text-slate-600 hover:bg-slate-900/5'
-                }`}
-              >
-                <Smartphone size={15} />
-              </TipBtn>
-              <TipBtn
-                tooltip="Tablet (768×1024)"
-                onClick={() => applyFramePreset(768, 1024, 'tablet')}
-                className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                  activeFrame.width === 768 && activeFrame.height === 1024
-                    ? 'bg-slate-900/10 text-slate-900'
-                    : 'text-slate-600 hover:bg-slate-900/5'
-                }`}
-              >
-                <Tablet size={15} />
-              </TipBtn>
-              <TipBtn
-                tooltip="Desktop (1280×800)"
-                onClick={() => applyFramePreset(1280, 800, 'desktop')}
-                className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                  activeFrame.width === 1280 && activeFrame.height === 800
-                    ? 'bg-slate-900/10 text-slate-900'
-                    : 'text-slate-600 hover:bg-slate-900/5'
-                }`}
-              >
-                <Monitor size={15} />
-              </TipBtn>
-
-              <div className="w-px h-4 bg-slate-900/10 mx-1" />
-
-              <TipBtn
-                tooltip="Zoom Out"
-                onClick={() => setIframeZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer"
-              >
-                <ZoomOut size={15} />
-              </TipBtn>
-              <TipBtn
-                tooltip="Reset Zoom"
-                onClick={() => setIframeZoom(1)}
-                className="px-1.5 h-8 rounded-full flex items-center justify-center text-[11px] font-mono text-slate-600 hover:bg-slate-900/5 cursor-pointer"
-              >
-                {Math.round(iframeZoom * 100)}%
-              </TipBtn>
-              <TipBtn
-                tooltip="Zoom In"
-                onClick={() => setIframeZoom((z) => Math.min(2, Number((z + 0.1).toFixed(2))))}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer"
-              >
-                <ZoomIn size={15} />
-              </TipBtn>
-
-              <div className="w-px h-4 bg-slate-900/10 mx-1" />
-
-              {/* Edit Mode: Blue Circular Background */}
-              <TipBtn
-                tooltip="Edit Mode"
-                onClick={() => editorCmdRef.current?.('toggleEdit')}
-                className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-all ${
-                  isEditActive
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:bg-slate-900/5'
-                }`}
-              >
-                <Pencil size={15} strokeWidth={2.1} />
-              </TipBtn>
-
-              {/* Comment Mode: Yellow Circular Background (No 'C' Hotkey) */}
-              <TipBtn
-                tooltip="Comment Mode"
-                onClick={() => editorCmdRef.current?.('toggleComment')}
-                className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-all ${
-                  isCommentActive
-                    ? 'bg-amber-400 text-slate-950 shadow-sm'
-                    : 'text-slate-600 hover:bg-slate-900/5'
-                }`}
-              >
-                <MessageSquare size={15} strokeWidth={2.1} />
-              </TipBtn>
-
-              {/* Frame Layout Grid */}
-              <TipBtn
-                tooltip="Frame Grid"
-                onClick={() => editorCmdRef.current?.('toggleGrid')}
-                className={`relative overflow-hidden w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                  editorUi.showGrid
-                    ? 'text-rose-600 bg-rose-50/80'
-                    : 'text-slate-600 hover:bg-slate-900/5'
-                }`}
-              >
-                <LayoutGrid size={15} strokeWidth={2.1} />
-                {editorUi.showGrid && (
-                  <span className="pointer-events-none absolute inset-x-1 bottom-0 h-3 bg-gradient-to-t from-rose-500/45 via-rose-400/15 to-transparent rounded-b-full" />
-                )}
-              </TipBtn>
-
-              <TipBtn
-                tooltip="Undo (Ctrl+Z)"
-                disabled={(editorUi.undoCount || 0) === 0}
-                onClick={() => editorCmdRef.current?.('undo')}
-                className="w-9 h-9 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 disabled:opacity-30 cursor-pointer"
-              >
-                <Undo2 size={15} />
-              </TipBtn>
-
-              {(editorUi.totalChangesCount || 0) > 0 && (
-                <TipBtn
-                  tooltip="Reset All Changes"
-                  onClick={() => editorCmdRef.current?.('reset')}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-amber-600 hover:bg-amber-50 cursor-pointer"
-                >
-                  <RotateCcw size={15} />
-                </TipBtn>
-              )}
-
-              <div className="w-px h-4 bg-slate-900/10 mx-1" />
-
-              {/* Primary CTA: Copy Patch */}
-              <TipBtn
-                tooltip="Copy Patch Code"
-                onClick={() => {
-                  editorCmdRef.current?.('copyPatch');
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1600);
-                }}
-                className={`h-9 px-4 rounded-full flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer transition-all shadow-sm ${
-                  copied
-                    ? 'bg-emerald-500 text-white'
-                    : 'bg-blue-600 hover:bg-blue-500 text-white'
-                }`}
-              >
-                {copied ? <Check size={14} strokeWidth={2.4} /> : <Copy size={14} strokeWidth={2.1} />}
-                <span>{copied ? 'Copied' : 'Copy Patch'}</span>
-              </TipBtn>
-            </div>
-            </div>
-          </header>
-        </div>
-
-        {/* Centered Resizable Frame Stage with Name Above */}
-        <div
-          className={`flex-1 w-full flex flex-col items-center justify-center p-4 overflow-hidden ${
-            exitingFrame ? 'visuai-frame-exit' : 'visuai-frame-enter'
-          }`}
-        >
-          <div className="mb-2 flex items-center gap-2 text-[12px]">
-            <span className="font-semibold text-slate-800">{activeFrame.title}</span>
-            <span
-              ref={stageDimsRef}
-              className="px-2 py-0.5 rounded-full bg-white border border-slate-900/10 font-mono text-[10.5px] text-slate-500 shadow-sm"
-            >
-              {activeFrame.width} × {activeFrame.height}
-            </span>
-          </div>
-
-          <div
-            ref={stageBoxRef}
-            style={{
-              width: fw,
-              height: fh,
-              borderRadius: 10,
-              boxShadow:
-                '0 4px 12px rgba(15,23,42,0.05), 0 16px 40px rgba(15,23,42,0.09)',
-            }}
-            className="relative bg-white border border-slate-900/10 transition-[width,height] duration-200 ease-out"
-          >
-            <div className="relative w-full h-full overflow-hidden rounded-[10px]">
-              <iframe
-                ref={iframeRef}
-                src={getIframeSrc(activeFrame.url)}
-                onLoad={handleIframeLoad}
-                title={activeFrame.title}
-                style={{
-                  width: `${100 / iframeZoom}%`,
-                  height: `${100 / iframeZoom}%`,
-                  transform: `scale(${iframeZoom})`,
-                  transformOrigin: '0 0',
-                }}
-                className="border-0 bg-white"
-              />
-              {/* Fallback transparent comment-capture layer for cross-origin iframes */}
-              <div
-                ref={stageOverlayRef}
-                data-ve-stage-overlay="true"
-                className={`absolute inset-0 ${
-                  !hasSameOriginDom && isCommentActive ? 'pointer-events-auto' : 'pointer-events-none'
-                }`}
-              />
-            </div>
-
-            {/* Live Stage Resize Handles (spaced away from frame edges & circular bottom-right dot) */}
-            <div
-              onMouseDown={(e) => startStageResize(e, 'w')}
-              title="Drag to resize width"
-              className="absolute top-1/2 -left-4 -translate-y-1/2 w-2 h-11 rounded-full bg-white border-2 border-blue-600 shadow cursor-ew-resize hover:scale-110 transition-transform"
-            />
-            <div
-              onMouseDown={(e) => startStageResize(e, 'e')}
-              title="Drag to resize width"
-              className="absolute top-1/2 -right-4 -translate-y-1/2 w-2 h-11 rounded-full bg-white border-2 border-blue-600 shadow cursor-ew-resize hover:scale-110 transition-transform"
-            />
-            <div
-              onMouseDown={(e) => startStageResize(e, 's')}
-              title="Drag to resize height"
-              className="absolute -bottom-4 left-1/2 -translate-x-1/2 w-11 h-2 rounded-full bg-white border-2 border-blue-600 shadow cursor-ns-resize hover:scale-110 transition-transform"
-            />
-            <div
-              onMouseDown={(e) => startStageResize(e, 'se')}
-              title="Drag to resize"
-              className="absolute -bottom-4 -right-4 w-3 h-3 rounded-full bg-white border-2 border-blue-600 shadow cursor-nwse-resize hover:scale-125 transition-transform"
-            />
-          </div>
-        </div>
-
-        {iframeRoot && (
-          <VisualEditorOverlay
-            rootRef={overlayRootRef}
-            pageLabel={activeFrame.url}
-            hideConsole={true}
-            initialEditMode={false}
-            commandRef={editorCmdRef}
-            onUiStateChange={setEditorUi}
-          />
-        )}
-      </div>
-    );
-  }
-
   const isAnyEntering = Boolean(enteringFrameId);
+  const isEditActive = Boolean(activeFrame && editorUi.editMode && !editorUi.commentMode);
+  const isCommentActive = Boolean(activeFrame && editorUi.commentMode);
+  const isCenteredEmpty = !activeFrame && frames.length === 0 && !isAnyEntering;
+
+  const fw = activeFrame ? Math.min(window.innerWidth - 48, Math.max(320, activeFrame.width)) : 0;
+  const fh = activeFrame ? Math.min(window.innerHeight - 140, Math.max(320, activeFrame.height)) : 0;
+
+  const capsuleShadow = isCommentActive
+    ? '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10), 0 18px 56px rgba(245,158,11,0.16)'
+    : isEditActive
+      ? '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10), 0 18px 56px rgba(37,99,235,0.15)'
+      : '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10)';
+
+  const bgSize = activeFrame
+    ? exitingFrame
+      ? `${Math.max(8, GRID_STEP * canvasScale)}px ${Math.max(8, GRID_STEP * canvasScale)}px`
+      : '24px 24px'
+    : isAnyEntering
+      ? '24px 24px'
+      : `${Math.max(8, GRID_STEP * canvasScale)}px ${Math.max(8, GRID_STEP * canvasScale)}px`;
+
+  const bgPos = activeFrame
+    ? exitingFrame
+      ? `${pan.x}px ${pan.y}px`
+      : '0px 0px'
+    : isAnyEntering
+      ? '0px 0px'
+      : `${pan.x}px ${pan.y}px`;
 
   return (
     <div
-      onMouseDown={handleCanvasMouseDown}
-      onMouseMove={(e) => {
-        if (hoveredFrameId) setMousePos({ x: e.clientX, y: e.clientY });
-      }}
-      onWheel={handleWheel}
+      onMouseDown={!activeFrame ? handleCanvasMouseDown : undefined}
+      onMouseMove={!activeFrame ? (e) => { if (hoveredFrameId) setMousePos({ x: e.clientX, y: e.clientY }); } : undefined}
+      onWheel={!activeFrame ? handleWheel : undefined}
       style={{
         backgroundColor: '#f3f5f8',
         backgroundImage: 'radial-gradient(rgba(15, 23, 42, 0.17) 1.2px, transparent 1.2px)',
-        backgroundSize: isAnyEntering
-          ? '24px 24px'
-          : `${Math.max(8, GRID_STEP * canvasScale)}px ${Math.max(8, GRID_STEP * canvasScale)}px`,
-        backgroundPosition: isAnyEntering ? '0px 0px' : `${pan.x}px ${pan.y}px`,
-        transition: isAnyEntering
-          ? 'background-size 220ms cubic-bezier(0.22,1,0.36,1), background-position 220ms cubic-bezier(0.22,1,0.36,1)'
-          : 'none',
+        backgroundSize: bgSize,
+        backgroundPosition: bgPos,
+        transition:
+          isAnyEntering || exitingFrame
+            ? 'background-size 220ms cubic-bezier(0.22,1,0.36,1), background-position 220ms cubic-bezier(0.22,1,0.36,1)'
+            : 'none',
       }}
       className={`fixed inset-0 overflow-hidden select-none ${
-        altHeld ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+        activeFrame ? 'flex flex-col items-center' : altHeld ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
       }`}
     >
-      {/* Compact Floating Top Capsule (Canvas Mode) — morphs smoothly into Frame Mode capsule */}
-      <div className="fixed top-3 left-4 right-4 z-50 flex justify-center pointer-events-none">
-        <header
-          style={{
-            boxShadow:
-              '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10)',
-            width: isAnyEntering ? 'min(920px, 94vw)' : undefined,
-          }}
-          className="pointer-events-auto w-fit max-w-[94vw] py-1.5 rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 pl-4 pr-1.5 inline-flex items-center gap-3 transition-all duration-200 ease-out"
-        >
+      <style>{`
+        @keyframes frameEnterMotion {
+          from { opacity: 0; transform: scale(0.95); }
+          to { opacity: 1; transform: scale(1); }
+        }
+        @keyframes frameExitMotion {
+          from { opacity: 1; transform: scale(1); }
+          to { opacity: 0; transform: scale(0.92); }
+        }
+        @keyframes capsuleContentIn {
+          from { opacity: 0; transform: scale(0.98); }
+          to { opacity: 1; transform: scale(1); }
+        }
+        @keyframes frameAddScaleUp {
+          from { opacity: 0; transform: scale(0.84); }
+          to { opacity: 1; transform: scale(1); }
+        }
+        .visuai-frame-enter {
+          animation: frameEnterMotion 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .visuai-frame-exit {
+          animation: frameExitMotion 0.21s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .visuai-capsule-in {
+          animation: capsuleContentIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .visuai-frame-add {
+          animation: frameAddScaleUp 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+      `}</style>
+
+      {/* Single Persistent Animated Top Capsule (centered when no frames exist) */}
+      <div
+        className={`fixed left-4 right-4 z-[60] flex justify-center pointer-events-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isCenteredEmpty ? 'top-[37%] -translate-y-1/2' : 'top-3 translate-y-0'
+        }`}
+      >
+        <div className="relative pointer-events-auto flex flex-col items-center">
+          <header
+            style={{
+              boxShadow: capsuleShadow,
+              width: isAnyEntering ? 'min(920px, 94vw)' : exitingFrame ? 'min(470px, 94vw)' : undefined,
+            }}
+            className="w-fit max-w-[96vw] rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 pl-2.5 pr-2 py-1.5 inline-flex items-center gap-2 transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          >
+            {/* History Button */}
+            <TipBtn
+              tooltip="URL History"
+              onClick={() => setHistoryMenuOpen((v) => !v)}
+              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                historyMenuOpen ? 'bg-slate-900/10 text-slate-900' : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
+              }`}
+            >
+              <History size={16} />
+            </TipBtn>
+
+            {activeFrame ? (
+              <div
+                className={`visuai-capsule-in inline-flex items-center gap-2 transition-opacity duration-100 ${
+                  exitingFrame ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                <div className="flex items-center gap-1">
+                  <TipBtn
+                    tooltip="Back to Canvas (Cmd+Shift+O)"
+                    onClick={exitFrameWithMotion}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+                  >
+                    <LayoutGrid size={16} />
+                  </TipBtn>
+                  <div className="w-px h-4 bg-slate-900/10 mx-0.5" />
+                  <TipBtn
+                    tooltip="Back (Website)"
+                    onClick={() => {
+                      const idx = activeFrame.historyIndex ?? 0;
+                      if (idx > 0 && Array.isArray(activeFrame.history)) {
+                        const prevUrl = activeFrame.history[idx - 1];
+                        setFrames((prev) =>
+                          prev.map((f) =>
+                            f.id === activeFrame.id
+                              ? {
+                                  ...f,
+                                  url: prevUrl,
+                                  loadedUrl: prevUrl,
+                                  title: prevUrl.replace(/^https?:\/\//i, '').slice(0, 32),
+                                  historyIndex: idx - 1,
+                                }
+                              : f
+                          )
+                        );
+                        setFrameUrlInput(prevUrl);
+                      } else {
+                        try {
+                          iframeRef.current?.contentWindow?.history.back();
+                        } catch {
+                          // ignore
+                        }
+                      }
+                    }}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+                  >
+                    <ArrowLeft size={16} />
+                  </TipBtn>
+                  <TipBtn
+                    tooltip="Forward (Website)"
+                    onClick={() => {
+                      const idx = activeFrame.historyIndex ?? 0;
+                      if (Array.isArray(activeFrame.history) && idx < activeFrame.history.length - 1) {
+                        const nextUrl = activeFrame.history[idx + 1];
+                        setFrames((prev) =>
+                          prev.map((f) =>
+                            f.id === activeFrame.id
+                              ? {
+                                  ...f,
+                                  url: nextUrl,
+                                  loadedUrl: nextUrl,
+                                  title: nextUrl.replace(/^https?:\/\//i, '').slice(0, 32),
+                                  historyIndex: idx + 1,
+                                }
+                              : f
+                          )
+                        );
+                        setFrameUrlInput(nextUrl);
+                      } else {
+                        try {
+                          iframeRef.current?.contentWindow?.history.forward();
+                        } catch {
+                          // ignore
+                        }
+                      }
+                    }}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+                  >
+                    <ArrowRight size={16} />
+                  </TipBtn>
+                  <TipBtn
+                    tooltip="Reload"
+                    onClick={() => {
+                      if (iframeRef.current) iframeRef.current.src = getIframeSrc(activeFrame.url);
+                    }}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+                  >
+                    <RotateCw size={15} />
+                  </TipBtn>
+                </div>
+
+                <form
+                  className="w-[210px] sm:w-[280px] flex items-center"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const nextUrl = normalizeUrl(frameUrlInput);
+                    if (!nextUrl) return;
+                    navigateActiveFrameTo(nextUrl);
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={frameUrlInput}
+                    onChange={(e) => setFrameUrlInput(e.target.value)}
+                    className="w-full h-8 rounded-full bg-slate-900/5 px-3.5 text-[12.5px] text-slate-900 outline-none focus:bg-white focus:ring-2 focus:ring-blue-500/30"
+                  />
+                </form>
+
+                <div className="flex items-center gap-1">
+                  <TipBtn
+                    tooltip="Mobile (390×844)"
+                    onClick={() => applyFramePreset(390, 844, 'mobile')}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      activeFrame.width === 390 && activeFrame.height === 844
+                        ? 'bg-slate-900/10 text-slate-900'
+                        : 'text-slate-600 hover:bg-slate-900/5'
+                    }`}
+                  >
+                    <Smartphone size={15} />
+                  </TipBtn>
+                  <TipBtn
+                    tooltip="Tablet (768×1024)"
+                    onClick={() => applyFramePreset(768, 1024, 'tablet')}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      activeFrame.width === 768 && activeFrame.height === 1024
+                        ? 'bg-slate-900/10 text-slate-900'
+                        : 'text-slate-600 hover:bg-slate-900/5'
+                    }`}
+                  >
+                    <Tablet size={15} />
+                  </TipBtn>
+                  <TipBtn
+                    tooltip="Desktop (1280×800)"
+                    onClick={() => applyFramePreset(1280, 800, 'desktop')}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      activeFrame.width === 1280 && activeFrame.height === 800
+                        ? 'bg-slate-900/10 text-slate-900'
+                        : 'text-slate-600 hover:bg-slate-900/5'
+                    }`}
+                  >
+                    <Monitor size={15} />
+                  </TipBtn>
+
+                  <div className="w-px h-4 bg-slate-900/10 mx-1" />
+
+                  <TipBtn
+                    tooltip="Zoom Out"
+                    onClick={() => setIframeZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer"
+                  >
+                    <ZoomOut size={15} />
+                  </TipBtn>
+                  <TipBtn
+                    tooltip="Reset Zoom"
+                    onClick={() => setIframeZoom(1)}
+                    className="px-1.5 h-8 rounded-full flex items-center justify-center text-[11px] font-mono text-slate-600 hover:bg-slate-900/5 cursor-pointer"
+                  >
+                    {Math.round(iframeZoom * 100)}%
+                  </TipBtn>
+                  <TipBtn
+                    tooltip="Zoom In"
+                    onClick={() => setIframeZoom((z) => Math.min(2, Number((z + 0.1).toFixed(2))))}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer"
+                  >
+                    <ZoomIn size={15} />
+                  </TipBtn>
+
+                  <div className="w-px h-4 bg-slate-900/10 mx-1" />
+
+                  <TipBtn
+                    tooltip="Edit Mode"
+                    onClick={() => editorCmdRef.current?.('toggleEdit')}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                      isEditActive
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-900/5'
+                    }`}
+                  >
+                    <Pencil size={15} strokeWidth={2.1} />
+                  </TipBtn>
+
+                  <TipBtn
+                    tooltip="Comment Mode"
+                    onClick={() => editorCmdRef.current?.('toggleComment')}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                      isCommentActive
+                        ? 'bg-amber-400 text-slate-950 shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-900/5'
+                    }`}
+                  >
+                    <MessageSquare size={15} strokeWidth={2.1} />
+                  </TipBtn>
+
+                  <TipBtn
+                    tooltip="Frame Grid"
+                    onClick={() => editorCmdRef.current?.('toggleGrid')}
+                    className={`relative overflow-hidden w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      editorUi.showGrid
+                        ? 'text-rose-600 bg-rose-50/80'
+                        : 'text-slate-600 hover:bg-slate-900/5'
+                    }`}
+                  >
+                    <LayoutGrid size={15} strokeWidth={2.1} />
+                  </TipBtn>
+
+                  <TipBtn
+                    tooltip="Undo (Ctrl+Z)"
+                    disabled={(editorUi.undoCount || 0) === 0}
+                    onClick={() => editorCmdRef.current?.('undo')}
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 disabled:opacity-30 cursor-pointer"
+                  >
+                    <Undo2 size={15} />
+                  </TipBtn>
+
+                  {(editorUi.totalChangesCount || 0) > 0 && (
+                    <TipBtn
+                      tooltip="Reset All Changes"
+                      onClick={() => editorCmdRef.current?.('reset')}
+                      className="w-9 h-9 rounded-full flex items-center justify-center text-amber-600 hover:bg-amber-50 cursor-pointer"
+                    >
+                      <RotateCcw size={15} />
+                    </TipBtn>
+                  )}
+
+                  <div className="w-px h-4 bg-slate-900/10 mx-1" />
+
+                  <TipBtn
+                    tooltip="Copy Patch Code"
+                    onClick={() => {
+                      editorCmdRef.current?.('copyPatch');
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1600);
+                    }}
+                    className={`h-9 px-4 rounded-full flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer transition-all shadow-sm ${
+                      copied
+                        ? 'bg-emerald-500 text-white'
+                        : 'bg-blue-600 hover:bg-blue-500 text-white'
+                    }`}
+                  >
+                    {copied ? <Check size={14} strokeWidth={2.4} /> : <Copy size={14} strokeWidth={2.1} />}
+                    <span>{copied ? 'Copied' : 'Copy Patch'}</span>
+                  </TipBtn>
+                </div>
+              </div>
+            ) : (
+              <div
+                className={`inline-flex items-center gap-3 transition-opacity duration-100 ${
+                  isAnyEntering ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                <span className="text-[13.5px] font-extrabold tracking-wider text-slate-900 shrink-0">
+                  VISUAI
+                </span>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleCreateFrame(urlInput);
+                  }}
+                  className="w-[260px] sm:w-[380px] h-9 rounded-full bg-slate-900/5 flex items-center pl-4 pr-1.5 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/30 transition-all"
+                >
+                  <input
+                    type="text"
+                    value={urlInput}
+                    onChange={(e) => setUrlInput(e.target.value)}
+                    placeholder="Enter URL"
+                    className="flex-1 h-8 bg-transparent text-[13px] text-slate-900 placeholder:text-slate-400 outline-none"
+                  />
+                  <TipBtn
+                    tooltip="Launch Frame"
+                    type="submit"
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+                  >
+                    <Plus size={15} />
+                  </TipBtn>
+                </form>
+              </div>
+            )}
+          </header>
+
+          {/* URL History Dropdown Popover */}
+          {historyMenuOpen && (
+            <div
+              style={{
+                boxShadow:
+                  '0 4px 12px rgba(15,23,42,0.06), 0 20px 44px rgba(15,23,42,0.14)',
+              }}
+              className="absolute left-0 top-full mt-2 w-[320px] rounded-2xl bg-white/95 backdrop-blur-xl border border-slate-900/10 p-2 z-[70]"
+            >
+              <div className="flex items-center justify-between px-2 py-1.5 border-b border-slate-900/5 mb-1">
+                <span className="text-[11.5px] font-bold text-slate-700">URL History</span>
+                {urlHistory.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUrlHistory([]);
+                      try {
+                        localStorage.removeItem('visuai_url_history');
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="text-[11px] text-rose-500 hover:text-rose-600 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 size={11} />
+                    <span>Clear</span>
+                  </button>
+                )}
+              </div>
+              {urlHistory.length === 0 ? (
+                <div className="py-4 text-center text-[12px] text-slate-400">
+                  No visited URLs yet.
+                </div>
+              ) : (
+                <div className="max-h-56 overflow-y-auto flex flex-col gap-0.5">
+                  {urlHistory.map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      onClick={() => {
+                        setHistoryMenuOpen(false);
+                        if (activeFrame) {
+                          navigateActiveFrameTo(u);
+                        } else {
+                          handleCreateFrame(u);
+                        }
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-xl text-[12px] text-slate-700 hover:bg-blue-50 hover:text-blue-600 truncate cursor-pointer transition-colors"
+                    >
+                      {u}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 3 Compact Feature & How-It-Works Cards (Empty State Only) */}
+          {isCenteredEmpty && !historyMenuOpen && (
+            <div className="mt-7 grid grid-cols-1 sm:grid-cols-3 gap-3 w-[min(740px,92vw)] pointer-events-auto">
+              <div className="rounded-2xl bg-white/85 backdrop-blur-md border border-slate-900/[0.07] p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
+                <div className="w-7 h-7 rounded-xl bg-slate-900/5 text-slate-700 flex items-center justify-center mb-2">
+                  <Layers size={15} />
+                </div>
+                <div className="text-[12.5px] font-semibold text-slate-800 mb-0.5">
+                  Multi-Frame Canvas
+                </div>
+                <p className="text-[11.5px] leading-relaxed text-slate-500">
+                  Launch websites or local ports side-by-side, resize viewports, and organize frames.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/85 backdrop-blur-md border border-slate-900/[0.07] p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
+                <div className="w-7 h-7 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-2">
+                  <Pencil size={15} />
+                </div>
+                <div className="text-[12.5px] font-semibold text-slate-800 mb-0.5">
+                  Live Visual Editing
+                </div>
+                <p className="text-[11.5px] leading-relaxed text-slate-500">
+                  Click into any frame and turn on Edit Mode to move, resize, rotate, or edit text.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/85 backdrop-blur-md border border-slate-900/[0.07] p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
+                <div className="w-7 h-7 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mb-2">
+                  <MessageSquare size={15} />
+                </div>
+                <div className="text-[12.5px] font-semibold text-slate-800 mb-0.5">
+                  Pinned Comments & Patch
+                </div>
+                <p className="text-[11.5px] leading-relaxed text-slate-500">
+                  Click or drag-select any area to pin feedback, then copy a ready-to-use code patch.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {activeFrame ? (
+        <>
+          {/* Centered Resizable Frame Stage with Name Above */}
           <div
-            className={`inline-flex items-center gap-3 transition-opacity duration-100 ${
-              isAnyEntering ? 'opacity-0' : 'opacity-100'
+            className={`pt-16 flex-1 w-full flex flex-col items-center justify-center p-4 overflow-hidden ${
+              exitingFrame ? 'visuai-frame-exit' : 'visuai-frame-enter'
             }`}
           >
-            <span className="text-[13.5px] font-extrabold tracking-wider text-slate-900 shrink-0">
-              VISUAI
-            </span>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleCreateFrame(urlInput);
-              }}
-              className="w-[260px] sm:w-[380px] h-9 rounded-full bg-slate-900/5 flex items-center pl-4 pr-1.5 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/30 transition-all"
-            >
-              <input
-                type="text"
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="Enter URL or local port (e.g. 3000, https://...)"
-                className="flex-1 h-8 bg-transparent text-[13px] text-slate-900 placeholder:text-slate-400 outline-none"
-              />
-              <TipBtn
-                tooltip="Launch Frame"
-                type="submit"
-                className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+            <div className="mb-2 flex items-center gap-2 text-[12px]">
+              <span className="font-semibold text-slate-800">{activeFrame.title}</span>
+              <span
+                ref={stageDimsRef}
+                className="px-2 py-0.5 rounded-full bg-white border border-slate-900/10 font-mono text-[10.5px] text-slate-500 shadow-sm"
               >
-                <Plus size={15} />
-              </TipBtn>
-            </form>
+                {activeFrame.width} × {activeFrame.height}
+              </span>
+            </div>
+
+            <div
+              ref={stageBoxRef}
+              style={{
+                width: fw,
+                height: fh,
+                borderRadius: 10,
+                boxShadow:
+                  '0 4px 12px rgba(15,23,42,0.05), 0 16px 40px rgba(15,23,42,0.09)',
+              }}
+              className="relative bg-white border border-slate-900/10 transition-[width,height] duration-200 ease-out"
+            >
+              <div className="relative w-full h-full overflow-hidden rounded-[10px]">
+                <iframe
+                  ref={iframeRef}
+                  src={getIframeSrc(activeFrame.loadedUrl || activeFrame.url)}
+                  onLoad={handleIframeLoad}
+                  title={activeFrame.title}
+                  style={{
+                    width: `${100 / iframeZoom}%`,
+                    height: `${100 / iframeZoom}%`,
+                    transform: `scale(${iframeZoom})`,
+                    transformOrigin: '0 0',
+                  }}
+                  className="border-0 bg-white"
+                />
+                <div
+                  ref={stageOverlayRef}
+                  data-ve-stage-overlay="true"
+                  className={`absolute inset-0 ${
+                    !hasSameOriginDom && isCommentActive ? 'pointer-events-auto' : 'pointer-events-none'
+                  }`}
+                />
+              </div>
+
+              <div
+                onMouseDown={(e) => startStageResize(e, 'w')}
+                title="Drag to resize width"
+                className="absolute top-1/2 -left-4 -translate-y-1/2 w-2 h-11 rounded-full bg-white border-2 border-blue-600 shadow cursor-ew-resize hover:scale-110 transition-transform"
+              />
+              <div
+                onMouseDown={(e) => startStageResize(e, 'e')}
+                title="Drag to resize width"
+                className="absolute top-1/2 -right-4 -translate-y-1/2 w-2 h-11 rounded-full bg-white border-2 border-blue-600 shadow cursor-ew-resize hover:scale-110 transition-transform"
+              />
+              <div
+                onMouseDown={(e) => startStageResize(e, 's')}
+                title="Drag to resize height"
+                className="absolute -bottom-4 left-1/2 -translate-x-1/2 w-11 h-2 rounded-full bg-white border-2 border-blue-600 shadow cursor-ns-resize hover:scale-110 transition-transform"
+              />
+              <div
+                onMouseDown={(e) => startStageResize(e, 'se')}
+                title="Drag to resize"
+                className="absolute -bottom-4 -right-4 w-3 h-3 rounded-full bg-white border-2 border-blue-600 shadow cursor-nwse-resize hover:scale-125 transition-transform"
+              />
+            </div>
           </div>
-        </header>
-      </div>
 
-      {/* Separate Canvas Zoom Capsule (Bottom-Right) */}
-      <div
-        style={{
-          boxShadow:
-            '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10)',
-        }}
-        className="fixed bottom-5 right-5 z-50 h-10 rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 inline-flex items-center gap-0.5 px-2"
-      >
-        <TipBtn
-          tooltip="Zoom Out Canvas"
-          onClick={() => setCanvasScale((s) => Math.max(0.15, Number((s - 0.08).toFixed(2))))}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer"
-        >
-          <ZoomOut size={15} />
-        </TipBtn>
-        <TipBtn
-          tooltip="Reset Canvas View"
-          onClick={() => {
-            setCanvasScale(0.45);
-            setPan({ x: 60, y: 110 });
-          }}
-          className="px-1.5 h-8 rounded-full flex items-center justify-center text-[11px] font-mono text-slate-600 hover:bg-slate-900/5 cursor-pointer"
-        >
-          {Math.round(canvasScale * 100)}%
-        </TipBtn>
-        <TipBtn
-          tooltip="Zoom In Canvas"
-          onClick={() => setCanvasScale((s) => Math.min(1.5, Number((s + 0.08).toFixed(2))))}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer"
-        >
-          <ZoomIn size={15} />
-        </TipBtn>
-      </div>
-
-      {/* Empty Canvas Prompt */}
-      {frames.length === 0 && (
-        <div className="pointer-events-none fixed inset-0 flex items-center justify-center z-[2]">
+          {iframeRoot && (
+            <VisualEditorOverlay
+              rootRef={overlayRootRef}
+              pageLabel={activeFrame.url}
+              hideConsole={true}
+              initialEditMode={false}
+              commandRef={editorCmdRef}
+              onUiStateChange={setEditorUi}
+            />
+          )}
+        </>
+      ) : (
+        <>
+          {/* Separate Canvas Zoom Capsule (Bottom-Right) */}
           <div
             style={{
               boxShadow:
-                '0 2px 6px rgba(15,23,42,0.04), 0 12px 28px rgba(15,23,42,0.08)',
+                '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10)',
             }}
-            className="pointer-events-auto rounded-3xl bg-white/95 border border-slate-900/10 px-7 py-6 text-center max-w-sm"
+            className="fixed bottom-5 right-5 z-50 h-10 rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 inline-flex items-center gap-0.5 px-2"
           >
-            <div className="text-[15px] font-bold text-slate-900 mb-1.5">VISUAI</div>
-            <p className="text-[12.5px] text-slate-500 leading-relaxed">
-              Enter any URL or local port in the search bar above to add a frame to the canvas.
-            </p>
+            <TipBtn
+              tooltip="Zoom Out Canvas"
+              onClick={() => setCanvasScale((s) => Math.max(0.15, Number((s - 0.08).toFixed(2))))}
+              className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer"
+            >
+              <ZoomOut size={15} />
+            </TipBtn>
+            <TipBtn
+              tooltip="Reset Canvas View"
+              onClick={() => {
+                setCanvasScale(0.45);
+                setPan({ x: 60, y: 110 });
+              }}
+              className="px-1.5 h-8 rounded-full flex items-center justify-center text-[11px] font-mono text-slate-600 hover:bg-slate-900/5 cursor-pointer"
+            >
+              {Math.round(canvasScale * 100)}%
+            </TipBtn>
+            <TipBtn
+              tooltip="Zoom In Canvas"
+              onClick={() => setCanvasScale((s) => Math.min(1.5, Number((s + 0.08).toFixed(2))))}
+              className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer"
+            >
+              <ZoomIn size={15} />
+            </TipBtn>
           </div>
-        </div>
-      )}
 
       {/* Group Containers: Solid rounded box on grid + hover-expanding capsule */}
       {groups.map((g) => {
@@ -1164,8 +1343,12 @@ export default function BrowserCanvasApp() {
               width: box.width,
               height: box.height,
             }}
-            className={`group fixed z-[5] ${
-              isEntering ? 'transition-all duration-200 ease-out scale-105 opacity-0' : ''
+            className={`group fixed z-[5] visuai-frame-add transition-[opacity,transform] duration-200 ease-out ${
+              deletingFrameIds.includes(f.id)
+                ? 'opacity-0 scale-90 pointer-events-none'
+                : isEntering
+                  ? 'scale-105 opacity-0'
+                  : ''
             }`}
           >
             {/* Corner Resize Dots behind frame layer (z-0) that emerge outward & magnetize on proximity */}
@@ -1270,7 +1453,7 @@ export default function BrowserCanvasApp() {
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setFrames((prev) => prev.filter((item) => item.id !== f.id));
+                    handleDeleteFrame(f.id);
                   }}
                   className="w-6 h-6 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
                 >
@@ -1350,6 +1533,8 @@ export default function BrowserCanvasApp() {
           </div>
         );
       })}
+        </>
+      )}
 
       {/* Marquee Selection Box */}
       {marquee && (
