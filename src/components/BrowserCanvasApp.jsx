@@ -103,21 +103,7 @@ function TipBtn({ tooltip, children, className = '', ...props }) {
 }
 
 export default function BrowserCanvasApp() {
-  const [frames, setFrames] = useState([
-    {
-      id: 'frame-1',
-      familyId: 'family-1',
-      variant: 'universal',
-      title: 'Documentation',
-      url: `${window.location.origin}/visual-editor-overlay/`,
-      history: [`${window.location.origin}/visual-editor-overlay/`],
-      historyIndex: 0,
-      x: 120,
-      y: 120,
-      width: 1120,
-      height: 700,
-    },
-  ]);
+  const [frames, setFrames] = useState([]);
   const [groups, setGroups] = useState([]);
   const [activeFrameId, setActiveFrameId] = useState(null);
   const [enteringFrameId, setEnteringFrameId] = useState(null);
@@ -142,8 +128,8 @@ export default function BrowserCanvasApp() {
   const stageDimsRef = useRef(null);
   const editorCmdRef = useRef(null);
   const [iframeRoot, setIframeRoot] = useState(null);
-  const idCounterRef = useRef(2);
-  const familyCounterRef = useRef(2);
+  const idCounterRef = useRef(1);
+  const familyCounterRef = useRef(1);
   const groupCounterRef = useRef(1);
 
   const activeFrame = frames.find((f) => f.id === activeFrameId) || null;
@@ -868,6 +854,24 @@ export default function BrowserCanvasApp() {
           <ZoomIn size={15} />
         </TipBtn>
       </div>
+
+      {/* Empty Canvas Prompt */}
+      {frames.length === 0 && (
+        <div className="pointer-events-none fixed inset-0 flex items-center justify-center z-[2]">
+          <div
+            style={{
+              boxShadow:
+                '0 2px 6px rgba(15,23,42,0.04), 0 12px 28px rgba(15,23,42,0.08)',
+            }}
+            className="pointer-events-auto rounded-3xl bg-white/95 border border-slate-900/10 px-7 py-6 text-center max-w-sm"
+          >
+            <div className="text-[15px] font-bold text-slate-900 mb-1.5">VISUAI</div>
+            <p className="text-[12.5px] text-slate-500 leading-relaxed">
+              Enter any URL or local port in the search bar above to add a frame to the canvas.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Group Containers: Solid rounded box on grid + hover-expanding capsule */}
       {groups.map((g) => {

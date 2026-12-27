@@ -1,6 +1,5 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import VisualEditorDocsPage from './components/VisualEditorDocsPage';
 import BrowserCanvasApp from './components/BrowserCanvasApp';
 import './index.css';
 
@@ -34,17 +33,10 @@ class CanvasErrorBoundary extends React.Component {
   }
 }
 
-const params = new URLSearchParams(window.location.search);
-const isCanvasApp = params.get('app') === '1';
-
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    {isCanvasApp ? (
-      <CanvasErrorBoundary>
-        <BrowserCanvasApp />
-      </CanvasErrorBoundary>
-    ) : (
-      <VisualEditorDocsPage />
-    )}
+    <CanvasErrorBoundary>
+      <BrowserCanvasApp />
+    </CanvasErrorBoundary>
   </React.StrictMode>
 );
