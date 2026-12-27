@@ -91,6 +91,7 @@ export default function VisualEditorOverlay({
   const [commentSelectionBox, setCommentSelectionBox] = useState(null);
   const [activeCommentId, setActiveCommentId] = useState(null);
   const [commentsPanelOpen, setCommentsPanelOpen] = useState(false);
+  const [activityCollapsed, setActivityCollapsed] = useState(false);
   const [commentsTab, setCommentsTab] = useState('open'); // 'open' | 'solved'
   const [undoCount, setUndoCount] = useState(0);
   const [isStandby, setIsStandby] = useState(false);
@@ -964,6 +965,8 @@ export default function VisualEditorOverlay({
                 ...existing,
                 selector: existing.selector || getUniqueSelector(drag.el),
                 tag: drag.el.tagName.toLowerCase(),
+                prevWidth: existing.prevWidth ?? Math.round(drag.initWidth),
+                prevHeight: existing.prevHeight ?? Math.round(drag.initHeight),
                 width: drag.currentWidth,
                 height: drag.currentHeight,
                 dx: Math.round(drag.currentDx),
@@ -1379,6 +1382,70 @@ export default function VisualEditorOverlay({
   const handleReopenComment = (id) => {
     pushHistory();
     setComments((prev) => prev.map((c) => (c.id === id ? { ...c, resolved: false } : c)));
+  };
+
+  const handleUndoEdit = (elId) => {
+    pushHistory();
+    const el = elRegistryRef.current.get(elId);
+    if (el) {
+      const targetTransform =
+        el.dataset.veBaseTransform !== undefined ? el.dataset.veBaseTransform : '';
+      animateElTransformReset(el, targetTransform);
+      if (el.dataset.veBaseWidth !== undefined) {
+        applySizeToEl(el, null, null);
+      }
+      if (el.dataset.veOriginalText !== undefined) {
+        el.innerText = el.dataset.veOriginalText;
+      }
+      el.contentEditable = 'false';
+    }
+    setEditsMap((prev) => {
+      const next = { ...prev };
+      delete next[elId];
+      return next;
+    });
+    setSelectedIds((prev) => prev.filter((id) => id !== elId));
+    forceTick((n) => n + 1);
+  };
+
+  const handleUndoComment = (id) => {
+    pushHistory();
+    setComments((prev) => prev.filter((c) => c.id !== id));
+    if (activeCommentId === id) setActiveCommentId(null);
+  };
+
+  const handleJumpToEdit = (elId, selector) => {
+    const { targetDoc } = getTargetContext();
+    const el =
+      elRegistryRef.current.get(elId) ||
+      (selector && targetDoc ? targetDoc.querySelector(selector) : null);
+    if (!el) return;
+    try {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    } catch {
+      // ignore
+    }
+    const id = ensureElementId(el);
+    if (id) setSelectedIds([id]);
+    setTimeout(() => forceTick((n) => n + 1), 220);
+  };
+
+  const handleJumpToComment = (c) => {
+    const { targetDoc, targetWin } = getTargetContext();
+    const el =
+      (c.elId && elRegistryRef.current.get(c.elId)) ||
+      (c.target?.selector && targetDoc ? targetDoc.querySelector(c.target.selector) : null);
+    if (el) {
+      try {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      } catch {
+        // ignore
+      }
+    } else if (targetWin) {
+      targetWin.scrollTo({ top: Math.max(0, (c.docY || 0) - 220), behavior: 'smooth' });
+    }
+    setActiveCommentId(c.id);
+    setTimeout(() => forceTick((n) => n + 1), 220);
   };
 
   const handleDeleteComment = (id) => {
@@ -1804,6 +1871,145 @@ export default function VisualEditorOverlay({
           }}
           className="fixed z-[9995] pointer-events-none rounded-lg border-2 border-amber-500 bg-amber-400/15 shadow-sm"
         />
+      )}
+
+      {/* Right-Side Clean Activity & Comments Log */}
+      {!isStandby && (Object.keys(editsMap).length > 0 || openComments.length > 0) && (
+        <aside
+          data-visual-editor-ui="true"
+          className="fixed top-20 right-4 z-[9997] w-[280px] max-h-[calc(100vh-110px)] flex flex-col gap-2 pointer-events-auto"
+        >
+          <div className="rounded-2xl bg-white/95 backdrop-blur-xl border border-slate-900/10 px-3.5 py-2.5 shadow-[0_6px_24px_rgba(15,23,42,0.08)] flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="text-[12px] font-bold text-slate-800">Activity & Comments</span>
+              <span className="px-1.5 py-0.5 rounded-full bg-slate-900/5 text-[10.5px] font-semibold text-slate-600">
+                {Object.keys(editsMap).length + openComments.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActivityCollapsed((v) => !v)}
+              className="w-6 h-6 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer transition-colors"
+              title={activityCollapsed ? 'Expand' : 'Collapse'}
+            >
+              {activityCollapsed ? <Layers size={13} /> : <Minimize2 size={13} />}
+            </button>
+          </div>
+
+          {!activityCollapsed && (
+            <div className="overflow-y-auto flex flex-col gap-2 pr-0.5">
+              {Object.entries(editsMap).map(([elId, data]) => (
+                <div
+                  key={`act-${elId}`}
+                  onClick={() => handleJumpToEdit(elId, data.selector)}
+                  className="rounded-2xl bg-white/95 backdrop-blur-xl border border-slate-900/10 p-3 shadow-[0_4px_16px_rgba(15,23,42,0.06)] hover:border-blue-500/40 transition-all cursor-pointer group"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" />
+                      <span className="text-[11px] font-bold text-slate-800 truncate">
+                        &lt;{data.tag || 'el'}&gt;
+                      </span>
+                      <span className="text-[10px] font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-md">
+                        Edit
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleUndoEdit(elId);
+                      }}
+                      title="Undo this edit"
+                      className="h-6 px-2 rounded-full bg-slate-900/5 hover:bg-rose-50 text-slate-600 hover:text-rose-600 inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer transition-colors shrink-0"
+                    >
+                      <Undo2 size={11} />
+                      <span>Undo</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-1 text-[11px]">
+                    {data.newText !== undefined && (
+                      <div className="rounded-xl bg-slate-50 border border-slate-900/5 px-2 py-1.5 flex flex-col gap-0.5">
+                        <div className="text-slate-400 line-through truncate" dir="auto">
+                          {data.originalText || '(empty)'}
+                        </div>
+                        <div className="text-slate-800 font-medium truncate" dir="auto">
+                          {data.newText || '(empty)'}
+                        </div>
+                      </div>
+                    )}
+                    {(data.dx || data.dy) ? (
+                      <div className="flex items-center justify-between text-slate-600 px-1">
+                        <span className="text-slate-400">Move</span>
+                        <span className="font-mono text-[10.5px]">
+                          (0, 0) → ({data.dx > 0 ? `+${data.dx}` : data.dx || 0}, {data.dy > 0 ? `+${data.dy}` : data.dy || 0})
+                        </span>
+                      </div>
+                    ) : null}
+                    {(data.width !== undefined || data.height !== undefined) && (
+                      <div className="flex items-center justify-between text-slate-600 px-1">
+                        <span className="text-slate-400">Size</span>
+                        <span className="font-mono text-[10.5px]">
+                          {data.prevWidth || '?'}×{data.prevHeight || '?'} → {data.width}×{data.height}
+                        </span>
+                      </div>
+                    )}
+                    {data.rotate ? (
+                      <div className="flex items-center justify-between text-slate-600 px-1">
+                        <span className="text-slate-400">Rotate</span>
+                        <span className="font-mono text-[10.5px]">0° → {data.rotate}°</span>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+
+              {openComments.map((c, idx) => (
+                <div
+                  key={`act-c-${c.id}`}
+                  onClick={() => handleJumpToComment(c)}
+                  className={`rounded-2xl bg-white/95 backdrop-blur-xl border p-3 shadow-[0_4px_16px_rgba(15,23,42,0.06)] transition-all cursor-pointer ${
+                    activeCommentId === c.id
+                      ? 'border-amber-500/60 ring-2 ring-amber-400/20'
+                      : 'border-slate-900/10 hover:border-amber-500/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-4 h-4 rounded-full bg-amber-400 text-slate-950 text-[10px] font-bold flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span className="text-[11px] font-bold text-slate-800 truncate">
+                        &lt;{c.target?.tag || 'el'}&gt;
+                      </span>
+                      {c.viewport && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-[9.5px] font-mono text-slate-500 shrink-0">
+                          {c.viewport.variant} {c.viewport.width}×{c.viewport.height}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleUndoComment(c.id);
+                      }}
+                      title="Undo / Remove comment"
+                      className="h-6 px-2 rounded-full bg-slate-900/5 hover:bg-rose-50 text-slate-600 hover:text-rose-600 inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer transition-colors shrink-0"
+                    >
+                      <Undo2 size={11} />
+                      <span>Undo</span>
+                    </button>
+                  </div>
+                  <p dir="auto" className="text-[11.5px] text-slate-700 leading-relaxed line-clamp-2">
+                    {c.text}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </aside>
       )}
 
       {/* Unresolved Comment Pins (Solved comments & standby mode hide canvas overlays) */}

@@ -748,9 +748,9 @@ export default function BrowserCanvasApp() {
               boxShadow: capsuleShadow,
               width: isAnyEntering ? 'min(920px, 94vw)' : exitingFrame ? 'min(470px, 94vw)' : undefined,
             }}
-            className="relative z-20 w-fit max-w-[96vw] rounded-[24px] bg-white/95 backdrop-blur-xl border border-slate-900/10 px-2.5 py-1.5 flex flex-col transition-[width,box-shadow] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            className="relative z-20 inline-flex flex-col max-w-[96vw] rounded-[24px] bg-white/95 backdrop-blur-xl border border-slate-900/10 px-2.5 py-1.5 transition-[width,box-shadow] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
           >
-            <div className="inline-flex items-center gap-2">
+            <div className="inline-flex items-center gap-2 w-max">
             {activeFrame ? (
               <div
                 className={`visuai-capsule-in inline-flex items-center gap-2 transition-opacity duration-100 ${
@@ -1052,10 +1052,10 @@ export default function BrowserCanvasApp() {
             )}
             </div>
 
-            {/* Expanding Inside-Capsule URL History */}
+            {/* Expanding Inside-Capsule URL History (expands strictly downward without shifting top row) */}
             <div
-              className={`transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden ${
-                historyMenuOpen ? 'max-h-64 opacity-100 mt-2 pt-2 border-t border-slate-900/10' : 'max-h-0 opacity-0'
+              className={`w-0 min-w-full transition-[max-height,opacity,margin,padding] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden ${
+                historyMenuOpen ? 'max-h-64 opacity-100 mt-2 pt-2 border-t border-slate-900/10' : 'max-h-0 opacity-0 mt-0 pt-0'
               }`}
             >
               <div className="flex items-center justify-between px-2 pb-1.5">
