@@ -92,6 +92,11 @@ export default function VisualEditorOverlay({
   const [commentSelectionBox, setCommentSelectionBox] = useState(null);
   const [activeCommentId, setActiveCommentId] = useState(null);
   const [commentsPanelOpen, setCommentsPanelOpen] = useState(false);
+  const [auditMode, setAuditMode] = useState(false);
+  const [auditIssues, setAuditIssues] = useState([]);
+  const [tokensOpen, setTokensOpen] = useState(false);
+  const [extractedTokens, setExtractedTokens] = useState(null);
+  const [copiedTokens, setCopiedTokens] = useState(false);
   const [commentsTab, setCommentsTab] = useState('open'); // 'open' | 'solved'
   const [undoCount, setUndoCount] = useState(0);
   const [isStandby, setIsStandby] = useState(false);
@@ -744,6 +749,64 @@ export default function VisualEditorOverlay({
         height: r.height,
         tag: target.tagName.toLowerCase(),
       });
+
+      // Alt-Hover Redlines: measure exact px distances between selected element and hovered element
+      if (e.altKey && selectedIds.length >= 1) {
+        const primaryEl = elRegistryRef.current.get(selectedIds[0]);
+        if (primaryEl && primaryEl !== target) {
+          const a = toHostRect(primaryEl.getBoundingClientRect());
+          const b = r;
+          const guides = [];
+          const aMidX = a.left + a.width / 2;
+          const aMidY = a.top + a.height / 2;
+          const bMidX = b.left + b.width / 2;
+          const bMidY = b.top + b.height / 2;
+
+          if (a.right < b.left) {
+            const dist = Math.round(b.left - a.right);
+            guides.push({ type: 'h', x1: a.right, y1: aMidY, x2: b.left, y2: aMidY, label: `${dist}px` });
+          } else if (b.right < a.left) {
+            const dist = Math.round(a.left - b.right);
+            guides.push({ type: 'h', x1: b.right, y1: aMidY, x2: a.left, y2: aMidY, label: `${dist}px` });
+          } else {
+            const leftDiff = Math.round(Math.abs(a.left - b.left));
+            if (leftDiff > 0) {
+              guides.push({
+                type: 'h',
+                x1: Math.min(a.left, b.left),
+                y1: Math.min(a.top, b.top) - 8,
+                x2: Math.max(a.left, b.left),
+                y2: Math.min(a.top, b.top) - 8,
+                label: `${leftDiff}px`,
+              });
+            }
+          }
+
+          if (a.bottom < b.top) {
+            const dist = Math.round(b.top - a.bottom);
+            guides.push({ type: 'v', x1: aMidX, y1: a.bottom, x2: aMidX, y2: b.top, label: `${dist}px` });
+          } else if (b.bottom < a.top) {
+            const dist = Math.round(a.top - b.bottom);
+            guides.push({ type: 'v', x1: aMidX, y1: b.bottom, x2: aMidX, y2: a.top, label: `${dist}px` });
+          } else {
+            const topDiff = Math.round(Math.abs(a.top - b.top));
+            if (topDiff > 0) {
+              guides.push({
+                type: 'v',
+                x1: Math.min(a.left, b.left) - 8,
+                y1: Math.min(a.top, b.top),
+                x2: Math.min(a.left, b.left) - 8,
+                y2: Math.max(a.top, b.top),
+                label: `${topDiff}px`,
+              });
+            }
+          }
+          setDistanceGuides(guides);
+        }
+      } else if (selectedIds.length === 1) {
+        const primaryEl = elRegistryRef.current.get(selectedIds[0]);
+        if (primaryEl) computeDistanceGuides(primaryEl);
+      }
     };
 
     const handleMouseDown = (e) => {
@@ -1439,6 +1502,133 @@ export default function VisualEditorOverlay({
     };
   }, [editsMap, groups, openComments, pageLabel, findGroupForId, viewportInfo]);
 
+  const runA11yAudit = useCallback(() => {
+    const { rootEl, targetWin } = getTargetContext();
+    if (!rootEl || !targetWin) return [];
+
+    const parseRgba = (str) => {
+      const m = (str || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/i);
+      if (!m) return null;
+      return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] !== undefined ? Number(m[4]) : 1 };
+    };
+    const relLum = ({ r, g, b }) => {
+      const f = (c) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const contrastRatio = (c1, c2) => {
+      const l1 = relLum(c1);
+      const l2 = relLum(c2);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const resolveBg = (el) => {
+      let cur = el;
+      while (cur && cur.nodeType === 1) {
+        const bg = parseRgba(targetWin.getComputedStyle(cur).backgroundColor);
+        if (bg && bg.a > 0.15) return bg;
+        cur = cur.parentElement;
+      }
+      return { r: 255, g: 255, b: 255, a: 1 };
+    };
+
+    const issues = [];
+    const isMobileVp = (viewportInfo?.width || targetWin.innerWidth) <= 480;
+    const nodes = rootEl.querySelectorAll('h1,h2,h3,h4,h5,h6,p,a,button,span,label,li,img,input,select');
+    let count = 0;
+    for (const el of nodes) {
+      if (count >= 40 || isEditorUi(el)) break;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const style = targetWin.getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none') continue;
+
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'img') {
+        if (!el.hasAttribute('alt')) {
+          issues.push({ id: `a11y-${count++}`, kind: 'alt', label: 'Missing alt', rect: toHostRect(rect) });
+        }
+        continue;
+      }
+
+      if (isMobileVp && ['a', 'button', 'input', 'select'].includes(tag)) {
+        if (rect.width < 44 || rect.height < 44) {
+          issues.push({
+            id: `a11y-${count++}`,
+            kind: 'touch',
+            label: `Small tap ${Math.round(rect.width)}×${Math.round(rect.height)}`,
+            rect: toHostRect(rect),
+          });
+        }
+      }
+
+      const hasDirectText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
+      if (hasDirectText) {
+        const fg = parseRgba(style.color);
+        const bg = resolveBg(el);
+        if (fg && bg) {
+          const ratio = contrastRatio(fg, bg);
+          const fontSize = parseFloat(style.fontSize) || 14;
+          const isLarge = fontSize >= 24 || (fontSize >= 18.66 && Number(style.fontWeight) >= 700);
+          const minRatio = isLarge ? 3 : 4.5;
+          if (ratio < minRatio) {
+            issues.push({
+              id: `a11y-${count++}`,
+              kind: 'contrast',
+              label: `Contrast ${ratio.toFixed(1)}:1`,
+              rect: toHostRect(rect),
+            });
+          }
+        }
+      }
+    }
+    setAuditIssues(issues);
+    return issues;
+  }, [getTargetContext, toHostRect, viewportInfo?.width]);
+
+  const extractDesignTokens = useCallback(() => {
+    const { rootEl, targetWin } = getTargetContext();
+    if (!rootEl || !targetWin) return;
+    const toHex = (str) => {
+      const m = (str || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/i);
+      if (!m) return null;
+      if (m[4] !== undefined && Number(m[4]) === 0) return null;
+      return (
+        '#' +
+        [m[1], m[2], m[3]]
+          .map((n) => Number(n).toString(16).padStart(2, '0'))
+          .join('')
+          .toUpperCase()
+      );
+    };
+
+    const colorCounts = new Map();
+    const fontCounts = new Map();
+    const radiusCounts = new Map();
+
+    const all = rootEl.querySelectorAll('*');
+    const limit = Math.min(all.length, 350);
+    for (let i = 0; i < limit; i++) {
+      const el = all[i];
+      if (isEditorUi(el)) continue;
+      const st = targetWin.getComputedStyle(el);
+      const fg = toHex(st.color);
+      const bg = toHex(st.backgroundColor);
+      if (fg) colorCounts.set(fg, (colorCounts.get(fg) || 0) + 1);
+      if (bg) colorCounts.set(bg, (colorCounts.get(bg) || 0) + 1);
+      const fam = (st.fontFamily || '').split(',')[0].replace(/['"]/g, '').trim();
+      if (fam) fontCounts.set(fam, (fontCounts.get(fam) || 0) + 1);
+      const rad = st.borderRadius;
+      if (rad && rad !== '0px') radiusCounts.set(rad, (radiusCounts.get(rad) || 0) + 1);
+    }
+
+    const topColors = [...colorCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
+    const topFonts = [...fontCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const topRadii = [...radiusCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+    setExtractedTokens({ colors: topColors, fonts: topFonts, radii: topRadii });
+  }, [getTargetContext]);
+
   const buildPatchCode = () => JSON.stringify(buildPatchPayload(), null, 2);
 
   // Sync current page edits & comments + UI state to Desktop host
@@ -1474,6 +1664,9 @@ export default function VisualEditorOverlay({
     commentMode,
     commentsPanelOpen,
     showGrid,
+    auditMode,
+    auditIssues.length,
+    tokensOpen,
     selectedIds,
     findGroupForId,
     undoCount,
@@ -1502,6 +1695,23 @@ export default function VisualEditorOverlay({
         case 'toggleGrid':
           setShowGrid((v) => !v);
           break;
+        case 'toggleAudit':
+          setAuditMode((v) => {
+            const next = !v;
+            if (next) runA11yAudit();
+            else setAuditIssues([]);
+            return next;
+          });
+          break;
+        case 'toggleTokens':
+          setTokensOpen((v) => {
+            const next = !v;
+            if (next) extractDesignTokens();
+            return next;
+          });
+          break;
+        case 'getPatchCode':
+          return buildPatchCode();
         case 'group':
           handleGroupSelected();
           break;
@@ -1578,6 +1788,9 @@ export default function VisualEditorOverlay({
       commentMode,
       commentsPanelOpen,
       showGrid,
+      auditMode,
+      auditCount: auditIssues.length,
+      tokensOpen,
       selectedCount: selectedIds.length,
       hasActiveGroup: hasGrp,
       undoCount,
@@ -1595,6 +1808,9 @@ export default function VisualEditorOverlay({
     commentMode,
     commentsPanelOpen,
     showGrid,
+    auditMode,
+    auditIssues.length,
+    tokensOpen,
     selectedIds,
     findGroupForId,
     undoCount,
@@ -1775,6 +1991,105 @@ export default function VisualEditorOverlay({
           </div>
         );
       })()}
+
+      {/* A11y & WCAG Contrast Audit Badges */}
+      {!isStandby && auditMode && auditIssues.map((issue) => (
+        <div
+          key={issue.id}
+          style={{
+            top: issue.rect.top,
+            left: issue.rect.left,
+            width: issue.rect.width,
+            height: issue.rect.height,
+          }}
+          className="fixed z-[9992] pointer-events-none rounded border-[1.5px] border-rose-500/80 bg-rose-500/[0.05]"
+        >
+          <span className="absolute -top-4 left-0 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9.5px] font-semibold whitespace-nowrap shadow">
+            {issue.label}
+          </span>
+        </div>
+      ))}
+
+      {/* Design System & Token Extractor Panel */}
+      {!isStandby && tokensOpen && extractedTokens && (
+        <div
+          data-visual-editor-ui="true"
+          className="fixed top-20 right-4 z-[9998] w-[300px] rounded-2xl bg-white/95 backdrop-blur-xl border border-slate-900/10 p-4 shadow-2xl pointer-events-auto"
+        >
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-[12.5px] font-bold text-slate-900">Design Tokens</span>
+            <button
+              type="button"
+              onClick={() => setTokensOpen(false)}
+              className="w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+            >
+              <X size={13} />
+            </button>
+          </div>
+          <div className="mb-3">
+            <div className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+              Colors
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {extractedTokens.colors.map(([hex]) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => navigator.clipboard?.writeText(hex)}
+                  title={`Copy ${hex}`}
+                  className="flex flex-col items-center gap-1 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+                >
+                  <span
+                    style={{ backgroundColor: hex }}
+                    className="w-6 h-6 rounded-full border border-slate-900/10 shadow-sm"
+                  />
+                  <span className="text-[9px] font-mono text-slate-600">{hex}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mb-3">
+            <div className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+              Fonts
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {extractedTokens.fonts.map(([f]) => (
+                <span key={f} className="px-2 py-0.5 rounded-full bg-slate-100 text-[10.5px] text-slate-700">
+                  {f}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="mb-3">
+            <div className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+              Radii
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {extractedTokens.radii.map(([r]) => (
+                <span key={r} className="px-2 py-0.5 rounded-full bg-slate-100 text-[10.5px] font-mono text-slate-700">
+                  {r}
+                </span>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const cssVars = `:root {\n${extractedTokens.colors
+                .map(([hex], i) => `  --color-${i + 1}: ${hex};`)
+                .join('\n')}\n${extractedTokens.fonts
+                .map(([f], i) => `  --font-${i + 1}: "${f}";`)
+                .join('\n')}\n}`;
+              navigator.clipboard?.writeText(cssVars);
+              setCopiedTokens(true);
+              setTimeout(() => setCopiedTokens(false), 1500);
+            }}
+            className="w-full h-8 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-[11.5px] font-semibold cursor-pointer transition-colors"
+          >
+            {copiedTokens ? 'Copied :root CSS!' : 'Copy CSS Variables'}
+          </button>
+        </div>
+      )}
 
       {/* Hover Outline */}
       {!isStandby && (editMode || commentMode) && hoveredRect && (

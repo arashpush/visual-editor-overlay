@@ -21,6 +21,10 @@ import {
   History,
   Trash2,
   Layers,
+  Contrast,
+  Palette,
+  Settings,
+  Send,
 } from 'lucide-react';
 import VisualEditorOverlay from './VisualEditorOverlay';
 
@@ -165,6 +169,16 @@ export default function BrowserCanvasApp() {
     }
   });
   const [hoveredFrameId, setHoveredFrameId] = useState(null);
+  const [agySettingsOpen, setAgySettingsOpen] = useState(false);
+  const [agyStatus, setAgyStatus] = useState('');
+  const [agyConfig, setAgyConfig] = useState(() => {
+    try {
+      const saved = localStorage.getItem('visuai_agy_bridge');
+      return saved ? JSON.parse(saved) : { address: '', csrfToken: '', projectId: '' };
+    } catch {
+      return { address: '', csrfToken: '', projectId: '' };
+    }
+  });
   const [deletingFrameIds, setDeletingFrameIds] = useState([]);
   const [canvasAlignGuides, setCanvasAlignGuides] = useState([]);
   const [mousePos, setMousePos] = useState({ x: -9999, y: -9999 });
@@ -719,6 +733,34 @@ export default function BrowserCanvasApp() {
   const fw = activeFrame ? Math.min(window.innerWidth - 48, Math.max(320, activeFrame.width)) : 0;
   const fh = activeFrame ? Math.min(window.innerHeight - 140, Math.max(320, activeFrame.height)) : 0;
 
+  const sendPatchToAntigravity = async () => {
+    const patch = editorCmdRef.current?.('getPatchCode');
+    if (!patch) return;
+    setAgyStatus('Sending...');
+    try {
+      const res = await fetch('/visual-editor-overlay/__antigravity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...agyConfig,
+          title: `VISUAI: ${activeFrame?.title || 'Visual Patch'}`,
+          prompt: `Apply the following visual edits and comments from VISUAI:\n\n\`\`\`json\n${patch}\n\`\`\``,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAgyStatus(data.error || 'Bridge not connected');
+        setAgySettingsOpen(true);
+      } else {
+        setAgyStatus('Sent to Antigravity!');
+        setTimeout(() => setAgyStatus(''), 2500);
+      }
+    } catch {
+      setAgyStatus('Bridge unreachable (dev server only)');
+      setAgySettingsOpen(true);
+    }
+  };
+
   const capsuleShadow = isCommentActive
     ? '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10), 0 18px 56px rgba(245,158,11,0.16)'
     : isEditActive
@@ -1023,6 +1065,43 @@ export default function BrowserCanvasApp() {
                     }`}
                   >
                     <LayoutGrid size={15} strokeWidth={2.1} />
+                  </TipBtn>
+
+                  <TipBtn
+                    tooltip="A11y & Contrast Audit"
+                    onClick={() => editorCmdRef.current?.('toggleAudit')}
+                    className={`relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      editorUi.auditMode
+                        ? 'text-rose-600 bg-rose-50/90'
+                        : 'text-slate-600 hover:bg-slate-900/5'
+                    }`}
+                  >
+                    <Contrast size={15} strokeWidth={2.1} />
+                    {editorUi.auditMode && (editorUi.auditCount || 0) > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
+                        {editorUi.auditCount}
+                      </span>
+                    )}
+                  </TipBtn>
+
+                  <TipBtn
+                    tooltip="Design Tokens"
+                    onClick={() => editorCmdRef.current?.('toggleTokens')}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      editorUi.tokensOpen
+                        ? 'text-indigo-600 bg-indigo-50/90'
+                        : 'text-slate-600 hover:bg-slate-900/5'
+                    }`}
+                  >
+                    <Palette size={15} strokeWidth={2.1} />
+                  </TipBtn>
+
+                  <TipBtn
+                    tooltip="Antigravity Bridge Settings"
+                    onClick={() => setAgySettingsOpen(true)}
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer transition-colors"
+                  >
+                    <Settings size={15} strokeWidth={2.1} />
                   </TipBtn>
 
                   <TipBtn
@@ -1710,6 +1789,109 @@ export default function BrowserCanvasApp() {
           }}
           className="fixed rounded-lg border-[1.5px] border-blue-600 bg-blue-600/10 pointer-events-none z-50"
         />
+      )}
+
+      {/* Antigravity Bridge Settings Modal */}
+      {agySettingsOpen && (
+        <div
+          onClick={() => setAgySettingsOpen(false)}
+          className="fixed inset-0 bg-slate-900/25 backdrop-blur-sm z-[9999] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white border border-slate-900/10 p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <h3 className="text-[14px] font-bold text-slate-900">Antigravity Bridge</h3>
+                <p className="text-[11.5px] text-slate-500">
+                  Connect VISUAI directly to local Antigravity ConversationService (HTTP+JSON).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAgySettingsOpen(false)}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2.5 mb-4">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Server Address (ANTIGRAVITY_LS_ADDRESS)
+                </label>
+                <input
+                  type="text"
+                  value={agyConfig.address}
+                  onChange={(e) => setAgyConfig((c) => ({ ...c, address: e.target.value }))}
+                  placeholder="127.0.0.1:xxxxx (auto-detected if running inside Antigravity)"
+                  className="w-full h-9 rounded-xl border border-slate-200 px-3 text-[12px] outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  CSRF Token (ANTIGRAVITY_CSRF_TOKEN)
+                </label>
+                <input
+                  type="password"
+                  value={agyConfig.csrfToken}
+                  onChange={(e) => setAgyConfig((c) => ({ ...c, csrfToken: e.target.value }))}
+                  placeholder="Optional if Vite started by Antigravity"
+                  className="w-full h-9 rounded-xl border border-slate-200 px-3 text-[12px] outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Project ID (optional)
+                </label>
+                <input
+                  type="text"
+                  value={agyConfig.projectId}
+                  onChange={(e) => setAgyConfig((c) => ({ ...c, projectId: e.target.value }))}
+                  placeholder="ANTIGRAVITY_PROJECT_ID"
+                  className="w-full h-9 rounded-xl border border-slate-200 px-3 text-[12px] outline-none focus:border-blue-600"
+                />
+              </div>
+            </div>
+
+            {agyStatus && (
+              <div className="mb-3 px-3 py-2 rounded-xl bg-slate-100 text-[11.5px] font-medium text-slate-700">
+                {agyStatus}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2">
+              {activeFrame ? (
+                <button
+                  type="button"
+                  onClick={sendPatchToAntigravity}
+                  className="h-9 px-4 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send size={13} />
+                  <span>Send Patch to Antigravity</span>
+                </button>
+              ) : (
+                <span />
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    localStorage.setItem('visuai_agy_bridge', JSON.stringify(agyConfig));
+                  } catch {
+                    // ignore
+                  }
+                  setAgySettingsOpen(false);
+                }}
+                className="h-9 px-4 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-semibold cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Group Name Modal */}

@@ -127,7 +127,68 @@ function visuaiProxyPlugin() {
   };
 }
 
+function visuaiAntigravityPlugin() {
+  return {
+    name: 'visuai-antigravity-bridge',
+    configureServer(server) {
+      server.middlewares.use('/visual-editor-overlay/__antigravity', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method === 'GET') {
+          res.end(
+            JSON.stringify({
+              available: Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN),
+              address: process.env.ANTIGRAVITY_LS_ADDRESS || '',
+              projectId: process.env.ANTIGRAVITY_PROJECT_ID || '',
+            })
+          );
+          return;
+        }
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+        try {
+          let raw = '';
+          for await (const chunk of req) raw += chunk;
+          const body = JSON.parse(raw || '{}');
+          const addr = body.address || process.env.ANTIGRAVITY_LS_ADDRESS;
+          const token = body.csrfToken || process.env.ANTIGRAVITY_CSRF_TOKEN;
+          const projectId = body.projectId || process.env.ANTIGRAVITY_PROJECT_ID || undefined;
+          if (!addr || !token) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: 'Missing Antigravity LS address or CSRF token' }));
+            return;
+          }
+          const upstream = await fetch(
+            `http://${addr}/product.v1.ConversationService/CreateConversation`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Connect-Protocol-Version': '1',
+                'x-antigravity-csrf-token': token,
+              },
+              body: JSON.stringify({
+                title: body.title || 'VISUAI Patch',
+                ...(projectId ? { projectId } : {}),
+                prompt: [{ text: body.prompt || '' }],
+              }),
+            }
+          );
+          const text = await upstream.text();
+          res.statusCode = upstream.status;
+          res.end(text || '{}');
+        } catch (err) {
+          res.statusCode = 502;
+          res.end(JSON.stringify({ error: err?.message || 'Bridge error' }));
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig({
   base: '/visual-editor-overlay/',
-  plugins: [react(), visuaiProxyPlugin()],
+  plugins: [react(), visuaiProxyPlugin(), visuaiAntigravityPlugin()],
 });
