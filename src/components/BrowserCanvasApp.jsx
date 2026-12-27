@@ -422,6 +422,34 @@ export default function BrowserCanvasApp() {
     }
   };
 
+  // Allow clicking links inside proxied/same-origin website when in Browse Mode (neither Edit nor Comment active)
+  useEffect(() => {
+    if (!hasSameOriginDom || !iframeRef.current?.contentDocument) return undefined;
+    const doc = iframeRef.current.contentDocument;
+    const onLinkClick = (e) => {
+      if (editorUi.editMode || editorUi.commentMode) return;
+      const anchor = e.target?.closest?.('a[href]');
+      if (!anchor) return;
+      const href = anchor.href;
+      if (!href || href.startsWith('javascript:') || href.startsWith('#')) return;
+      e.preventDefault();
+      if (activeFrame) {
+        setFrames((prev) =>
+          prev.map((f) => (f.id === activeFrame.id ? { ...f, url: href } : f))
+        );
+        setFrameUrlInput(href);
+      }
+    };
+    doc.addEventListener('click', onLinkClick, false);
+    return () => {
+      try {
+        doc.removeEventListener('click', onLinkClick, false);
+      } catch {
+        // ignore
+      }
+    };
+  }, [hasSameOriginDom, iframeRoot, editorUi.editMode, editorUi.commentMode, activeFrame?.id]);
+
   const startStageResize = (e, axis) => {
     if (!activeFrame) return;
     e.preventDefault();
@@ -488,6 +516,12 @@ export default function BrowserCanvasApp() {
     const isEditActive = Boolean(editorUi.editMode && !editorUi.commentMode);
     const isCommentActive = Boolean(editorUi.commentMode);
 
+    const capsuleShadow = isCommentActive
+      ? '0 2px 4px rgba(245,158,11,0.10), 0 8px 18px rgba(245,158,11,0.18), 0 20px 42px rgba(245,158,11,0.14)'
+      : isEditActive
+        ? '0 2px 4px rgba(37,99,235,0.08), 0 8px 18px rgba(37,99,235,0.15), 0 20px 42px rgba(37,99,235,0.12)'
+        : '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10)';
+
     return (
       <div
         style={{
@@ -506,23 +540,28 @@ export default function BrowserCanvasApp() {
             from { opacity: 1; transform: scale(1); }
             to { opacity: 0; transform: scale(0.92); }
           }
+          @keyframes capsuleContentIn {
+            from { opacity: 0; transform: scale(0.98); }
+            to { opacity: 1; transform: scale(1); }
+          }
           .visuai-frame-enter {
             animation: frameEnterMotion 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
           }
           .visuai-frame-exit {
             animation: frameExitMotion 0.21s cubic-bezier(0.22, 1, 0.36, 1) forwards;
           }
+          .visuai-capsule-in {
+            animation: capsuleContentIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+          }
         `}</style>
 
-            {/* Top Large Floating White Capsule (fit-content) */}
+        {/* Top Large Floating White Capsule (fit-content) */}
         <div className="w-full px-4 pt-3 z-50 flex justify-center shrink-0">
           <header
-            style={{
-              boxShadow:
-                '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10)',
-            }}
-            className="w-fit max-w-[96vw] rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 pl-3 pr-2 py-1.5 inline-flex items-center gap-2"
+            style={{ boxShadow: capsuleShadow }}
+            className="w-fit max-w-[96vw] rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 pl-3 pr-2 py-1.5 inline-flex items-center gap-2 transition-shadow duration-200"
           >
+            <div className="visuai-capsule-in inline-flex items-center gap-2">
             {/* Left: Back to Canvas + Nav + Frame Title */}
             <div className="flex items-center gap-1">
               <TipBtn
@@ -657,36 +696,30 @@ export default function BrowserCanvasApp() {
 
               <div className="w-px h-4 bg-slate-900/10 mx-1" />
 
-              {/* Edit Mode with Bottom Gradient Glow */}
+              {/* Edit Mode: Blue Circular Background */}
               <TipBtn
                 tooltip="Edit Mode"
                 onClick={() => editorCmdRef.current?.('toggleEdit')}
-                className={`relative overflow-hidden w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-all ${
                   isEditActive
-                    ? 'text-blue-600 bg-blue-50/70'
+                    ? 'bg-blue-600 text-white shadow-sm'
                     : 'text-slate-600 hover:bg-slate-900/5'
                 }`}
               >
                 <Pencil size={15} strokeWidth={2.1} />
-                {isEditActive && (
-                  <span className="pointer-events-none absolute inset-x-1 bottom-0 h-3 bg-gradient-to-t from-blue-500/45 via-blue-400/15 to-transparent rounded-b-full" />
-                )}
               </TipBtn>
 
-              {/* Comment Mode with Bottom Gradient Glow (No 'C' Hotkey) */}
+              {/* Comment Mode: Yellow Circular Background (No 'C' Hotkey) */}
               <TipBtn
                 tooltip="Comment Mode"
                 onClick={() => editorCmdRef.current?.('toggleComment')}
-                className={`relative overflow-hidden w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-all ${
                   isCommentActive
-                    ? 'text-amber-600 bg-amber-50/80'
+                    ? 'bg-amber-400 text-slate-950 shadow-sm'
                     : 'text-slate-600 hover:bg-slate-900/5'
                 }`}
               >
                 <MessageSquare size={15} strokeWidth={2.1} />
-                {isCommentActive && (
-                  <span className="pointer-events-none absolute inset-x-1 bottom-0 h-3 bg-gradient-to-t from-amber-400/55 via-amber-300/20 to-transparent rounded-b-full" />
-                )}
               </TipBtn>
 
               {/* Frame Layout Grid */}
@@ -743,6 +776,7 @@ export default function BrowserCanvasApp() {
                 {copied ? <Check size={14} strokeWidth={2.4} /> : <Copy size={14} strokeWidth={2.1} />}
                 <span>{copied ? 'Copied' : 'Copy Patch'}</span>
               </TipBtn>
+            </div>
             </div>
           </header>
         </div>
@@ -827,6 +861,7 @@ export default function BrowserCanvasApp() {
             rootRef={overlayRootRef}
             pageLabel={activeFrame.url}
             hideConsole={true}
+            initialEditMode={false}
             commandRef={editorCmdRef}
             onUiStateChange={setEditorUi}
           />
@@ -834,6 +869,8 @@ export default function BrowserCanvasApp() {
       </div>
     );
   }
+
+  const isAnyEntering = Boolean(enteringFrameId);
 
   return (
     <div
@@ -845,48 +882,60 @@ export default function BrowserCanvasApp() {
       style={{
         backgroundColor: '#f3f5f8',
         backgroundImage: 'radial-gradient(rgba(15, 23, 42, 0.17) 1.2px, transparent 1.2px)',
-        backgroundSize: `${Math.max(8, GRID_STEP * canvasScale)}px ${Math.max(8, GRID_STEP * canvasScale)}px`,
-        backgroundPosition: `${pan.x}px ${pan.y}px`,
+        backgroundSize: isAnyEntering
+          ? '24px 24px'
+          : `${Math.max(8, GRID_STEP * canvasScale)}px ${Math.max(8, GRID_STEP * canvasScale)}px`,
+        backgroundPosition: isAnyEntering ? '0px 0px' : `${pan.x}px ${pan.y}px`,
+        transition: isAnyEntering
+          ? 'background-size 220ms cubic-bezier(0.22,1,0.36,1), background-position 220ms cubic-bezier(0.22,1,0.36,1)'
+          : 'none',
       }}
       className={`fixed inset-0 overflow-hidden select-none ${
         altHeld ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
       }`}
     >
-      {/* Compact Floating Top Capsule (Canvas Mode) — VISUAI + right-aligned search bar */}
+      {/* Compact Floating Top Capsule (Canvas Mode) — morphs smoothly into Frame Mode capsule */}
       <div className="fixed top-3 left-4 right-4 z-50 flex justify-center pointer-events-none">
         <header
           style={{
             boxShadow:
               '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10)',
+            width: isAnyEntering ? 'min(920px, 94vw)' : undefined,
           }}
-          className="pointer-events-auto w-fit max-w-[94vw] py-1.5 rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 pl-4 pr-1.5 inline-flex items-center gap-3"
+          className="pointer-events-auto w-fit max-w-[94vw] py-1.5 rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 pl-4 pr-1.5 inline-flex items-center gap-3 transition-all duration-200 ease-out"
         >
-          <span className="text-[13.5px] font-extrabold tracking-wider text-slate-900 shrink-0">
-            VISUAI
-          </span>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleCreateFrame(urlInput);
-            }}
-            className="w-[260px] sm:w-[380px] h-9 rounded-full bg-slate-900/5 flex items-center pl-4 pr-1.5 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/30 transition-all"
+          <div
+            className={`inline-flex items-center gap-3 transition-opacity duration-100 ${
+              isAnyEntering ? 'opacity-0' : 'opacity-100'
+            }`}
           >
-            <input
-              type="text"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="Enter URL or local port (e.g. 3000, https://...)"
-              className="flex-1 h-8 bg-transparent text-[13px] text-slate-900 placeholder:text-slate-400 outline-none"
-            />
-            <TipBtn
-              tooltip="Launch Frame"
-              type="submit"
-              className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+            <span className="text-[13.5px] font-extrabold tracking-wider text-slate-900 shrink-0">
+              VISUAI
+            </span>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleCreateFrame(urlInput);
+              }}
+              className="w-[260px] sm:w-[380px] h-9 rounded-full bg-slate-900/5 flex items-center pl-4 pr-1.5 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/30 transition-all"
             >
-              <Plus size={15} />
-            </TipBtn>
-          </form>
+              <input
+                type="text"
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                placeholder="Enter URL or local port (e.g. 3000, https://...)"
+                className="flex-1 h-8 bg-transparent text-[13px] text-slate-900 placeholder:text-slate-400 outline-none"
+              />
+              <TipBtn
+                tooltip="Launch Frame"
+                type="submit"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+              >
+                <Plus size={15} />
+              </TipBtn>
+            </form>
+          </div>
         </header>
       </div>
 

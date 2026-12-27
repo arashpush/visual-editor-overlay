@@ -68,10 +68,11 @@ export default function VisualEditorOverlay({
   rootRef,
   pageLabel = '/landing2',
   hideConsole = false,
+  initialEditMode = true,
   commandRef = null,
   onUiStateChange = null,
 }) {
-  const [editMode, setEditMode] = useState(true);
+  const [editMode, setEditMode] = useState(initialEditMode);
   const [showGrid, setShowGrid] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [hoveredRect, setHoveredRect] = useState(null);
