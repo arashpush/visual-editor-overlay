@@ -1,58 +1,47 @@
-# Visual Editor & Review Overlay
+# VISUAI
 
-Standalone, zero-coupling UI editor, alignment inspector, and interactive comment pin overlay for React applications.
+A spatial multi-frame browser canvas with live visual editing and viewport-aware comment pins that export directly as structured AI code patches.
 
 **Live Demo:** https://arashpush.github.io/visual-editor-overlay/
 
-## Features
+---
 
-- **Select, Move, Rotate & Resize:** Click any element (`Shift/Cmd + Click` for multi-select), drag to move with live edge distances (`px`) and smart snap alignment guides, drag the top handle to rotate (`Shift` for 15° snap), drag corner handles to resize (`Shift` to lock aspect ratio), or nudge with `Arrow` keys (`Shift + Arrow` for 10px).
-- **Inline Text Editing:** Double-click any text on the page to edit it directly in place.
-- **Grouping & Ungrouping:** Group multiple elements to move or rotate them together while preserving relative spacing.
-- **Comment Mode (`C`):** Press `C` to turn your cursor into a comment pin, click anywhere to leave notes, view `New` vs `Solved` comments, and `Solve` resolved items to hide them.
-- **Standby Mode (`Done`):** Enter non-intrusive Standby mode without affecting page interactions.
-- **Layout Grid:** Toggle a 12-column + 24px baseline grid overlay.
-- **Undo (`Ctrl/Cmd + Z`) & Animated Reset:** Full undo history stack and smooth cubic-bezier reset animations.
-- **One-Click Patch Export:** Copy a `VISUAL_EDITOR_PATCH_V1` JSON payload containing all edits, offsets, rotations, sizes, groups, and unresolved comments.
+## Why VISUAI Exists
 
-## Quick Start
+Reviewing responsive UI, explaining exact layout tweaks, and translating visual feedback into code usually means jumping between Figma, browser DevTools, screenshots, and chat prompts.
+
+VISUAI brings those steps into one canvas:
+- Open live websites or local dev servers side-by-side at any viewport size.
+- Adjust layout, spacing, rotation, size, or copy directly on the rendered page.
+- Pin or drag-select comments tied to the exact element and viewport size (`mobile`, `tablet`, `desktop`, or `universal`).
+- Copy a single structured `VISUAL_EDITOR_PATCH_V1` payload to apply changes directly in code or hand off to an AI coding agent.
+
+---
+
+## How It Works
+
+1. **Launch Frames on the Canvas**
+   - Enter any URL or local port (e.g. `3000`, `localhost:8080`, `https://example.com`) in the top capsule.
+   - Drag frames to arrange them, resize corners with magnetic proximity handles and alignment guides, clone frames across viewports (`Mobile`, `Tablet`, `Desktop`), or hold `Alt` and drag to group frames together.
+
+2. **Enter Frame Mode**
+   - Click inside any frame to focus on it while keeping top controls persistent.
+   - Switch between **Browse**, **Edit Mode**, **Comment Mode**, and **Frame Grid** (`12-column + 24px baseline`).
+
+3. **Edit & Comment Visually**
+   - **Edit Mode:** Select, move, resize (`Shift` for aspect ratio), rotate (`Shift` for 15° snap), or double-click any text to edit inline.
+   - **Comment Mode:** Click any element or drag-select a region to pin a comment. Pins stay anchored to their target element across viewport resizes and record the active viewport size & React component metadata (when available).
+
+4. **Export Code Patch**
+   - Click **Copy Patch** to copy a structured JSON patch containing selectors, offsets, sizes, rotations, text diffs, viewport dimensions, and unresolved comments.
+
+---
+
+## Run Locally
 
 ```bash
 git clone https://github.com/arashpush/visual-editor-overlay.git
 cd visual-editor-overlay
 npm install
 npm run dev
-```
-
-## Usage
-
-### Wrapper Mode
-
-```jsx
-import { VisualEditorWrapper } from './components/VisualEditorOverlay';
-
-export default function MyPage() {
-  return (
-    <VisualEditorWrapper pageLabel="/my-page" enabled={true}>
-      {/* Your page content */}
-    </VisualEditorWrapper>
-  );
-}
-```
-
-### Overlay Mode
-
-```jsx
-import React, { useRef } from 'react';
-import VisualEditorOverlay from './components/VisualEditorOverlay';
-
-export default function MyPage() {
-  const pageRef = useRef(null);
-  return (
-    <>
-      <div ref={pageRef}>{/* Your page content */}</div>
-      <VisualEditorOverlay rootRef={pageRef} pageLabel="/my-page" />
-    </>
-  );
-}
 ```
