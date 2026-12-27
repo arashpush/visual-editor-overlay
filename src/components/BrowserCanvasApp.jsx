@@ -739,7 +739,7 @@ export default function BrowserCanvasApp() {
           </div>
         </div>
 
-        {(iframeRoot || stageOverlayRef.current) && (
+        {iframeRoot && (
           <VisualEditorOverlay
             rootRef={overlayRootRef}
             pageLabel={activeFrame.url}

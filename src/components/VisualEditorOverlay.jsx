@@ -257,9 +257,9 @@ export default function VisualEditorOverlay({
 
   // Cross-frame coordinate helpers (when rootRef lives inside an <iframe>)
   const getTargetContext = useCallback(() => {
-    const rootEl = rootRef?.current || document.body;
-    const targetDoc = rootEl?.ownerDocument || document;
-    const targetWin = targetDoc?.defaultView || window;
+    const rootEl = rootRef !== undefined ? rootRef.current : document.body;
+    const targetDoc = rootEl?.ownerDocument || null;
+    const targetWin = targetDoc?.defaultView || null;
     const frameEl = targetWin && targetWin !== window ? targetWin.frameElement : null;
     return { rootEl, targetDoc, targetWin, frameEl };
   }, [rootRef]);
@@ -462,6 +462,7 @@ export default function VisualEditorOverlay({
 
   useEffect(() => {
     const { targetWin } = getTargetContext();
+    if (!targetWin) return undefined;
     const refresh = () => {
       if (selectedIds.length === 1) {
         const el = elRegistryRef.current.get(selectedIds[0]);
@@ -495,6 +496,7 @@ export default function VisualEditorOverlay({
     }
 
     const { rootEl, targetDoc, targetWin } = getTargetContext();
+    if (!rootEl || !targetDoc || !targetWin) return undefined;
 
     const handleMouseMove = (e) => {
       if (commentMode) {
