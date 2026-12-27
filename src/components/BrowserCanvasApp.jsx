@@ -430,20 +430,33 @@ export default function BrowserCanvasApp() {
       if (editorUi.editMode || editorUi.commentMode) return;
       const anchor = e.target?.closest?.('a[href]');
       if (!anchor) return;
+      const rawHref = anchor.getAttribute('href') || '';
+      if (!rawHref || rawHref.startsWith('javascript:') || rawHref.startsWith('#')) return;
       const href = anchor.href;
-      if (!href || href.startsWith('javascript:') || href.startsWith('#')) return;
+      if (!href) return;
+
+      // Always keep navigation inside the frame (never open external tab)
       e.preventDefault();
+      e.stopPropagation();
+
       if (activeFrame) {
         setFrames((prev) =>
-          prev.map((f) => (f.id === activeFrame.id ? { ...f, url: href } : f))
+          prev.map((f) => {
+            if (f.id !== activeFrame.id) return f;
+            const hist = Array.isArray(f.history)
+              ? f.history.slice(0, (f.historyIndex ?? 0) + 1)
+              : [f.url];
+            hist.push(href);
+            return { ...f, url: href, history: hist, historyIndex: hist.length - 1 };
+          })
         );
         setFrameUrlInput(href);
       }
     };
-    doc.addEventListener('click', onLinkClick, false);
+    doc.addEventListener('click', onLinkClick, true);
     return () => {
       try {
-        doc.removeEventListener('click', onLinkClick, false);
+        doc.removeEventListener('click', onLinkClick, true);
       } catch {
         // ignore
       }
@@ -527,7 +540,13 @@ export default function BrowserCanvasApp() {
         style={{
           backgroundColor: '#f3f5f8',
           backgroundImage: 'radial-gradient(rgba(15, 23, 42, 0.17) 1.2px, transparent 1.2px)',
-          backgroundSize: '24px 24px',
+          backgroundSize: exitingFrame
+            ? `${Math.max(8, GRID_STEP * canvasScale)}px ${Math.max(8, GRID_STEP * canvasScale)}px`
+            : '24px 24px',
+          backgroundPosition: exitingFrame ? `${pan.x}px ${pan.y}px` : '0px 0px',
+          transition: exitingFrame
+            ? 'background-size 210ms cubic-bezier(0.22,1,0.36,1), background-position 210ms cubic-bezier(0.22,1,0.36,1)'
+            : 'none',
         }}
         className="fixed inset-0 flex flex-col items-center overflow-hidden"
       >
@@ -555,13 +574,20 @@ export default function BrowserCanvasApp() {
           }
         `}</style>
 
-        {/* Top Large Floating White Capsule (fit-content) */}
+        {/* Top Large Floating White Capsule (fit-content, reverse morph on exit) */}
         <div className="w-full px-4 pt-3 z-50 flex justify-center shrink-0">
           <header
-            style={{ boxShadow: capsuleShadow }}
-            className="w-fit max-w-[96vw] rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 pl-3 pr-2 py-1.5 inline-flex items-center gap-2 transition-shadow duration-200"
+            style={{
+              boxShadow: capsuleShadow,
+              width: exitingFrame ? 'min(470px, 94vw)' : undefined,
+            }}
+            className="w-fit max-w-[96vw] rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 pl-3 pr-2 py-1.5 inline-flex items-center gap-2 transition-all duration-200 ease-out"
           >
-            <div className="visuai-capsule-in inline-flex items-center gap-2">
+            <div
+              className={`visuai-capsule-in inline-flex items-center gap-2 transition-opacity duration-100 ${
+                exitingFrame ? 'opacity-0' : 'opacity-100'
+              }`}
+            >
             {/* Left: Back to Canvas + Nav + Frame Title */}
             <div className="flex items-center gap-1">
               <TipBtn
