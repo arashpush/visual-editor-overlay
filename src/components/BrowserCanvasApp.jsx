@@ -689,7 +689,7 @@ export default function BrowserCanvasApp() {
   return (
     <div
       onMouseDown={!activeFrame ? handleCanvasMouseDown : undefined}
-      onMouseMove={!activeFrame ? (e) => { if (hoveredFrameId) setMousePos({ x: e.clientX, y: e.clientY }); } : undefined}
+      onMouseMove={!activeFrame && frames.length > 0 ? (e) => setMousePos({ x: e.clientX, y: e.clientY }) : undefined}
       onWheel={!activeFrame ? handleWheel : undefined}
       style={{
         backgroundColor: '#f3f5f8',
@@ -1227,6 +1227,7 @@ export default function BrowserCanvasApp() {
           {iframeRoot && (
             <VisualEditorOverlay
               rootRef={overlayRootRef}
+              rootNode={iframeRoot}
               pageLabel={activeFrame.url}
               viewportInfo={{
                 variant: activeFrame.variant || 'universal',
@@ -1431,12 +1432,13 @@ export default function BrowserCanvasApp() {
                   : ''
             }`}
           >
-            {/* Corner Resize Dots behind frame layer (z-0) that emerge outward & magnetize on proximity */}
+            {/* Corner Resize Dots behind frame layer (z-0): hidden on frame hover, emerge only on corner proximity */}
             {corners.map((c) => {
               const dx = mousePos.x - c.cx;
               const dy = mousePos.y - c.cy;
               const dist = Math.hypot(dx, dy);
-              const isNear = isHovered && dist < 44;
+              const isNear = dist < 56;
+              const proximity = isNear ? Math.max(0, 1 - dist / 56) : 0;
               const pullX = isNear ? Math.round(dx * 0.28) : 0;
               const pullY = isNear ? Math.round(dy * 0.28) : 0;
 
@@ -1446,10 +1448,11 @@ export default function BrowserCanvasApp() {
                   onMouseDown={(e) => startCanvasFrameResize(e, f, c.id)}
                   title="Resize (Shift: Lock Ratio, Alt: Center)"
                   style={{
-                    transform: isHovered
-                      ? `translate(${pullX}px, ${pullY}px) scale(${isNear ? 1.25 : 1})`
+                    transform: isNear
+                      ? `translate(${pullX}px, ${pullY}px) scale(${1 + proximity * 0.3})`
                       : `${c.restOffset} scale(0.4)`,
-                    opacity: isHovered ? (isNear ? 1 : 0.4) : 0,
+                    opacity: isNear ? Math.min(1, 0.3 + proximity * 0.7) : 0,
+                    pointerEvents: isNear ? 'auto' : 'none',
                   }}
                   className={`absolute ${c.posClass} w-7 h-7 flex items-center justify-center z-0 transition-[transform,opacity] duration-150 ease-out`}
                 >

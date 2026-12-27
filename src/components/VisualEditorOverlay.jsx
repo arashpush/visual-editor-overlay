@@ -72,6 +72,7 @@ export default function VisualEditorOverlay({
   commandRef = null,
   onUiStateChange = null,
   viewportInfo = null,
+  rootNode = null,
 }) {
   const [editMode, setEditMode] = useState(initialEditMode);
   const [showGrid, setShowGrid] = useState(false);
@@ -495,7 +496,7 @@ export default function VisualEditorOverlay({
     return () => {
       if (targetDoc?.body) targetDoc.body.style.cursor = '';
     };
-  }, [commentMode, isStandby, getTargetContext]);
+  }, [commentMode, isStandby, getTargetContext, rootNode]);
 
   useEffect(() => {
     const { targetWin, targetDoc, frameEl } = getTargetContext();
@@ -519,7 +520,7 @@ export default function VisualEditorOverlay({
       window.removeEventListener('resize', refresh);
       if (ro) ro.disconnect();
     };
-  }, [selectedIds, computeDistanceGuides, getTargetContext]);
+  }, [selectedIds, computeDistanceGuides, getTargetContext, rootNode]);
 
   useEffect(() => {
     if (!editMode || selectedIds.length === 0) {
@@ -748,9 +749,10 @@ export default function VisualEditorOverlay({
 
     const handleMouseDown = (e) => {
       if (e.button !== 0) return;
-      const target = e.target;
+      const rawTarget = e.target;
+      const target = rawTarget?.nodeType === 3 ? rawTarget.parentElement : rawTarget;
       const isStageOverlay = rootEl?.dataset?.veStageOverlay === 'true' && target === rootEl;
-      if (!isStageOverlay && (isEditorUi(target) || !rootEl.contains(target) || target === rootEl)) return;
+      if (!isStageOverlay && (isEditorUi(target) || !rootEl.contains(target) || (!commentMode && target === rootEl))) return;
 
       if (commentMode) {
         e.preventDefault();
@@ -1010,7 +1012,8 @@ export default function VisualEditorOverlay({
 
     const handleDoubleClick = (e) => {
       if (commentMode) return;
-      const target = e.target;
+      const rawTarget = e.target;
+      const target = rawTarget?.nodeType === 3 ? rawTarget.parentElement : rawTarget;
       const isStageOverlay = rootEl?.dataset?.veStageOverlay === 'true' && target === rootEl;
       if (!isStageOverlay && (isEditorUi(target) || !rootEl.contains(target) || target === rootEl)) return;
       e.preventDefault();
@@ -1049,8 +1052,9 @@ export default function VisualEditorOverlay({
     };
 
     const handleClickCapture = (e) => {
-      if (isEditorUi(e.target)) return;
-      if (rootEl.contains(e.target)) {
+      const target = e.target?.nodeType === 3 ? e.target.parentElement : e.target;
+      if (isEditorUi(target)) return;
+      if (rootEl.contains(target)) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -1076,6 +1080,7 @@ export default function VisualEditorOverlay({
     editMode,
     commentMode,
     rootRef,
+    rootNode,
     selectedIds,
     editingId,
     editsMap,
