@@ -25,7 +25,7 @@ import {
 import VisualEditorOverlay from './VisualEditorOverlay';
 
 const GRID_STEP = 24;
-const GROUP_PAD = 10;
+const GROUP_PAD = 26;
 const FRAME_RADIUS = 18;
 const MIN_FRAME_GAP = 10;
 const snapToGrid = (v) => Math.round(v / GRID_STEP) * GRID_STEP;
@@ -167,9 +167,7 @@ export default function BrowserCanvasApp() {
   const [hoveredFrameId, setHoveredFrameId] = useState(null);
   const [deletingFrameIds, setDeletingFrameIds] = useState([]);
   const [canvasAlignGuides, setCanvasAlignGuides] = useState([]);
-  const [capsuleMorphWidth, setCapsuleMorphWidth] = useState(null);
   const [mousePos, setMousePos] = useState({ x: -9999, y: -9999 });
-  const capsuleRef = useRef(null);
   const [iframeZoom, setIframeZoom] = useState(1);
   const [editorUi, setEditorUi] = useState({});
   const [copied, setCopied] = useState(false);
@@ -340,35 +338,23 @@ export default function BrowserCanvasApp() {
 
   const enterFrameWithMotion = (id) => {
     if (enteringFrameId) return;
-    const startW = capsuleRef.current?.offsetWidth || 470;
-    setCapsuleMorphWidth(startW);
     setEnteringFrameId(id);
-    requestAnimationFrame(() => {
-      setCapsuleMorphWidth(Math.min(920, Math.round(window.innerWidth * 0.94)));
-    });
     setTimeout(() => {
       setActiveFrameId(id);
       setIframeZoom(1);
       setEnteringFrameId(null);
-      setTimeout(() => setCapsuleMorphWidth(null), 60);
-    }, 230);
+    }, 200);
   };
 
   const exitFrameWithMotion = () => {
     if (exitingFrame) return;
-    const startW = capsuleRef.current?.offsetWidth || 920;
-    setCapsuleMorphWidth(startW);
     setExitingFrame(true);
-    requestAnimationFrame(() => {
-      setCapsuleMorphWidth(Math.min(470, Math.round(window.innerWidth * 0.94)));
-    });
     setTimeout(() => {
       setActiveFrameId(null);
       setIframeRoot(null);
       setHasSameOriginDom(false);
       setExitingFrame(false);
-      setTimeout(() => setCapsuleMorphWidth(null), 60);
-    }, 220);
+    }, 200);
   };
 
   const applyFramePreset = (width, height, variant) => {
@@ -784,8 +770,8 @@ export default function BrowserCanvasApp() {
           to { opacity: 0; transform: scale(0.92); }
         }
         @keyframes capsuleContentIn {
-          from { opacity: 0; transform: scale(0.98); }
-          to { opacity: 1; transform: scale(1); }
+          from { opacity: 0; transform: translateY(-16px); }
+          to { opacity: 1; transform: translateY(0); }
         }
         @keyframes frameAddScaleUp {
           from { opacity: 0; transform: scale(0.84); }
@@ -813,12 +799,15 @@ export default function BrowserCanvasApp() {
       >
         <div className="relative pointer-events-auto flex flex-col items-center">
           <header
-            ref={capsuleRef}
+            key={activeFrame ? 'frame-capsule' : 'canvas-capsule'}
             style={{
               boxShadow: capsuleShadow,
-              width: capsuleMorphWidth ?? undefined,
             }}
-            className="relative z-20 inline-flex flex-col max-w-[96vw] rounded-[24px] bg-white/95 backdrop-blur-xl border border-slate-900/10 px-2.5 py-1.5 transition-[width,box-shadow] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            className={`visuai-capsule-in relative z-20 inline-flex flex-col max-w-[96vw] rounded-[24px] bg-white/95 backdrop-blur-xl border border-slate-900/10 transition-[transform,opacity,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              activeFrame ? 'px-2.5 py-1.5' : 'p-1.5 pl-4'
+            } ${
+              isAnyEntering || exitingFrame ? '-translate-y-6 opacity-0' : 'translate-y-0 opacity-100'
+            }`}
           >
             <div className="inline-flex items-center gap-2 w-max">
             {activeFrame ? (
@@ -1077,11 +1066,9 @@ export default function BrowserCanvasApp() {
               </div>
             ) : (
               <div
-                className={`inline-flex items-center gap-3 pl-2 transition-opacity duration-100 ${
-                  isAnyEntering ? 'opacity-0' : 'opacity-100'
-                }`}
+                className="inline-flex items-center gap-3"
               >
-                <span className="text-[13.5px] font-extrabold tracking-wider text-slate-900 shrink-0 pl-0.5">
+                <span className="text-[13.5px] font-extrabold tracking-wider text-slate-900 shrink-0">
                   VISUAI
                 </span>
 
@@ -1393,7 +1380,7 @@ export default function BrowserCanvasApp() {
               top: gTop,
               width: Math.round(maxR - minL + GROUP_PAD * 2),
               height: Math.round(maxB - minT + GROUP_PAD * 2),
-              borderRadius: FRAME_RADIUS + GROUP_PAD,
+              borderRadius: FRAME_RADIUS + 20,
             }}
             className="fixed border-[1.5px] border-blue-600/35 bg-blue-600/[0.04] cursor-grab active:cursor-grabbing z-[2]"
           >
