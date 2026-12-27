@@ -15,6 +15,9 @@ import {
   RotateCcw,
   Copy,
   Check,
+  Smartphone,
+  Tablet,
+  Monitor,
 } from 'lucide-react';
 import VisualEditorOverlay from './VisualEditorOverlay';
 
@@ -107,6 +110,7 @@ export default function BrowserCanvasApp() {
   const [groups, setGroups] = useState([]);
   const [activeFrameId, setActiveFrameId] = useState(null);
   const [enteringFrameId, setEnteringFrameId] = useState(null);
+  const [exitingFrame, setExitingFrame] = useState(false);
   const [urlInput, setUrlInput] = useState('');
   const [frameUrlInput, setFrameUrlInput] = useState('');
   const [canvasScale, setCanvasScale] = useState(0.45);
@@ -171,6 +175,27 @@ export default function BrowserCanvasApp() {
       setIframeZoom(1);
       setEnteringFrameId(null);
     }, 220);
+  };
+
+  const exitFrameWithMotion = () => {
+    if (exitingFrame) return;
+    setExitingFrame(true);
+    setTimeout(() => {
+      setActiveFrameId(null);
+      setIframeRoot(null);
+      setHasSameOriginDom(false);
+      setExitingFrame(false);
+    }, 210);
+  };
+
+  const applyFramePreset = (width, height, variant) => {
+    if (!activeFrame) return;
+    setFrames((prev) =>
+      resolveFrameCollisions(
+        prev.map((f) => (f.id === activeFrame.id ? { ...f, width, height, variant } : f)),
+        activeFrame.id
+      )
+    );
   };
 
   const handleCreateFrame = (rawUrl) => {
@@ -399,6 +424,9 @@ export default function BrowserCanvasApp() {
     if (iframeRef.current) {
       iframeRef.current.style.pointerEvents = 'none';
     }
+    if (stageBoxRef.current) {
+      stageBoxRef.current.style.transition = 'none';
+    }
     document.body.style.userSelect = 'none';
 
     const onMove = (ev) => {
@@ -424,6 +452,9 @@ export default function BrowserCanvasApp() {
     const onUp = () => {
       if (iframeRef.current) {
         iframeRef.current.style.pointerEvents = 'auto';
+      }
+      if (stageBoxRef.current) {
+        stageBoxRef.current.style.transition = '';
       }
       document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMove);
@@ -477,10 +508,7 @@ export default function BrowserCanvasApp() {
             <div className="flex items-center gap-1">
               <TipBtn
                 tooltip="Back to Canvas (Cmd+Shift+O)"
-                onClick={() => {
-                  setActiveFrameId(null);
-                  setIframeRoot(null);
-                }}
+                onClick={exitFrameWithMotion}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
               >
                 <LayoutGrid size={16} />
@@ -552,8 +580,44 @@ export default function BrowserCanvasApp() {
               />
             </form>
 
-            {/* Right: Zoom + Clean Editor Controls + Primary Copy Patch CTA */}
+            {/* Right: Presets + Zoom + Clean Editor Controls + Primary Copy Patch CTA */}
             <div className="flex items-center gap-1">
+              <TipBtn
+                tooltip="Mobile (390×844)"
+                onClick={() => applyFramePreset(390, 844, 'mobile')}
+                className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                  activeFrame.width === 390 && activeFrame.height === 844
+                    ? 'bg-slate-900/10 text-slate-900'
+                    : 'text-slate-600 hover:bg-slate-900/5'
+                }`}
+              >
+                <Smartphone size={15} />
+              </TipBtn>
+              <TipBtn
+                tooltip="Tablet (768×1024)"
+                onClick={() => applyFramePreset(768, 1024, 'tablet')}
+                className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                  activeFrame.width === 768 && activeFrame.height === 1024
+                    ? 'bg-slate-900/10 text-slate-900'
+                    : 'text-slate-600 hover:bg-slate-900/5'
+                }`}
+              >
+                <Tablet size={15} />
+              </TipBtn>
+              <TipBtn
+                tooltip="Desktop (1280×800)"
+                onClick={() => applyFramePreset(1280, 800, 'desktop')}
+                className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                  activeFrame.width === 1280 && activeFrame.height === 800
+                    ? 'bg-slate-900/10 text-slate-900'
+                    : 'text-slate-600 hover:bg-slate-900/5'
+                }`}
+              >
+                <Monitor size={15} />
+              </TipBtn>
+
+              <div className="w-px h-4 bg-slate-900/10 mx-1" />
+
               <TipBtn
                 tooltip="Zoom Out"
                 onClick={() => setIframeZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
@@ -669,7 +733,11 @@ export default function BrowserCanvasApp() {
         </div>
 
         {/* Centered Resizable Frame Stage with Name Above */}
-        <div className="visuai-frame-enter flex-1 w-full flex flex-col items-center justify-center p-4 overflow-hidden">
+        <div
+          className={`visuai-frame-enter flex-1 w-full flex flex-col items-center justify-center p-4 overflow-hidden transition-all duration-200 ease-out ${
+            exitingFrame ? 'scale-95 opacity-0' : ''
+          }`}
+        >
           <div className="mb-2 flex items-center gap-2 text-[12px]">
             <span className="font-semibold text-slate-800">{activeFrame.title}</span>
             <span
@@ -689,7 +757,7 @@ export default function BrowserCanvasApp() {
               boxShadow:
                 '0 4px 12px rgba(15,23,42,0.05), 0 16px 40px rgba(15,23,42,0.09)',
             }}
-            className="relative bg-white border border-slate-900/10"
+            className="relative bg-white border border-slate-900/10 transition-[width,height] duration-200 ease-out"
           >
             <div className="relative w-full h-full overflow-hidden rounded-[10px]">
               <iframe
