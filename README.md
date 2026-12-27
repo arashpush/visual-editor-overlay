@@ -6,14 +6,14 @@ Standalone, zero-coupling UI editor, alignment inspector, and interactive commen
 
 ## Features
 
-- **Select, Drag & Multi-Select:** Click any element (`Shift/Cmd + Click` for multi-select) and drag with live edge distances (`px`), aspect ratios, and smart snap alignment guides.
+- **Select, Move, Rotate & Resize:** Click any element (`Shift/Cmd + Click` for multi-select), drag to move with live edge distances (`px`) and smart snap alignment guides, drag the top handle to rotate (`Shift` for 15° snap), drag corner handles to resize (`Shift` to lock aspect ratio), or nudge with `Arrow` keys (`Shift + Arrow` for 10px).
 - **Inline Text Editing:** Double-click any text on the page to edit it directly in place.
-- **Grouping & Ungrouping:** Group multiple elements to move them together while preserving relative spacing.
-- **Comment Mode (`C`):** Press `C` (works on both EN & FA keyboard layouts) to turn your cursor into a comment pin, click anywhere to leave notes, view `New` vs `Solved` comments, and `Solve` resolved items to hide them.
+- **Grouping & Ungrouping:** Group multiple elements to move or rotate them together while preserving relative spacing.
+- **Comment Mode (`C`):** Press `C` to turn your cursor into a comment pin, click anywhere to leave notes, view `New` vs `Solved` comments, and `Solve` resolved items to hide them.
 - **Standby Mode (`Done`):** Enter non-intrusive Standby mode without affecting page interactions.
 - **Layout Grid:** Toggle a 12-column + 24px baseline grid overlay.
 - **Undo (`Ctrl/Cmd + Z`) & Animated Reset:** Full undo history stack and smooth cubic-bezier reset animations.
-- **One-Click Patch Export:** Copy an `AMLAKBAZ_VISUAL_PATCH_V1` JSON payload containing all edits, offsets, groups, and unresolved comments.
+- **One-Click Patch Export:** Copy a `VISUAL_EDITOR_PATCH_V1` JSON payload containing all edits, offsets, rotations, sizes, groups, and unresolved comments.
 
 ## Quick Start
 

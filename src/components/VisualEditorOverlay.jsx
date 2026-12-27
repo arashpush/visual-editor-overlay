@@ -1,4 +1,22 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  MousePointer2,
+  MessageSquare,
+  ListFilter,
+  LayoutGrid,
+  Group,
+  Ungroup,
+  Undo2,
+  RotateCcw,
+  Copy,
+  Check,
+  X,
+  RotateCw,
+  Play,
+  Minimize2,
+  FileJson,
+  Layers,
+} from 'lucide-react';
 
 /**
  * Reusable Visual Editor & Comment Overlay.
@@ -46,7 +64,13 @@ function ConsoleTipButton({ tooltip, shortcut, children, className = '', ...prop
   );
 }
 
-export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }) {
+export default function VisualEditorOverlay({
+  rootRef,
+  pageLabel = '/landing2',
+  hideConsole = false,
+  commandRef = null,
+  onUiStateChange = null,
+}) {
   const [editMode, setEditMode] = useState(true);
   const [showGrid, setShowGrid] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
@@ -67,6 +91,8 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
   const [commentsTab, setCommentsTab] = useState('open'); // 'open' | 'solved'
   const [undoCount, setUndoCount] = useState(0);
   const [isStandby, setIsStandby] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [copiedAll, setCopiedAll] = useState(false);
   const [, forceTick] = useState(0);
 
   const elRegistryRef = useRef(new Map());
@@ -75,14 +101,15 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
   const commentCounterRef = useRef(1);
   const dragStateRef = useRef(null);
   const historyRef = useRef([]);
+  const isApplyingExternalRef = useRef(false);
 
   const isEditorUi = (node) => {
-    if (!node || !(node instanceof Element)) return true;
+    if (!node || node.nodeType !== 1 || typeof node.closest !== 'function') return true;
     return Boolean(node.closest('[data-visual-editor-ui="true"]'));
   };
 
   const getUniqueSelector = (el) => {
-    if (!el || !(el instanceof Element)) return '';
+    if (!el || el.nodeType !== 1) return '';
     if (el.id) return `#${el.id}`;
     const parts = [];
     let cur = el;
@@ -138,17 +165,42 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
     [findGroupForId, groups]
   );
 
-  const applyTransformToEl = (el, dx, dy) => {
+  const applyTransformToEl = (el, dx = 0, dy = 0, rotate = 0) => {
     if (!el) return;
-    if (dx === 0 && dy === 0) {
-      el.style.transform = el.dataset.veBaseTransform || '';
-      return;
-    }
     if (el.dataset.veBaseTransform === undefined) {
       el.dataset.veBaseTransform = el.style.transform || '';
     }
     const base = el.dataset.veBaseTransform;
-    el.style.transform = `${base ? `${base} ` : ''}translate(${Math.round(dx)}px, ${Math.round(dy)}px)`;
+    const parts = [];
+    if (base) parts.push(base);
+    if (dx !== 0 || dy !== 0) {
+      parts.push(`translate(${Math.round(dx)}px, ${Math.round(dy)}px)`);
+    }
+    if (rotate !== 0) {
+      parts.push(`rotate(${Math.round(rotate)}deg)`);
+    }
+    el.style.transform = parts.join(' ');
+  };
+
+  const applySizeToEl = (el, width, height) => {
+    if (!el) return;
+    if (el.dataset.veBaseWidth === undefined) {
+      el.dataset.veBaseWidth = el.style.width || '';
+      el.dataset.veBaseHeight = el.style.height || '';
+      el.dataset.veBaseDisplay = el.style.display || '';
+    }
+    if (width == null && height == null) {
+      el.style.width = el.dataset.veBaseWidth;
+      el.style.height = el.dataset.veBaseHeight;
+      el.style.display = el.dataset.veBaseDisplay;
+      return;
+    }
+    const computedDisplay = window.getComputedStyle(el).display;
+    if (computedDisplay === 'inline') {
+      el.style.display = 'inline-block';
+    }
+    if (width != null) el.style.width = `${Math.max(16, Math.round(width))}px`;
+    if (height != null) el.style.height = `${Math.max(16, Math.round(height))}px`;
   };
 
   const pushHistory = useCallback(
@@ -168,15 +220,21 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
     const prev = historyRef.current.pop();
     setUndoCount(historyRef.current.length);
 
-    // Sync DOM transforms & texts back to snapshot
+    // Sync DOM transforms, sizes & texts back to snapshot
     elRegistryRef.current.forEach((el, id) => {
       const snap = prev.editsMap[id];
-      if (snap && (snap.dx || snap.dy)) {
-        applyTransformToEl(el, snap.dx || 0, snap.dy || 0);
+      if (snap && (snap.dx || snap.dy || snap.rotate)) {
+        applyTransformToEl(el, snap.dx || 0, snap.dy || 0, snap.rotate || 0);
       } else if (el.dataset.veBaseTransform !== undefined) {
         el.style.transform = el.dataset.veBaseTransform;
       } else {
         el.style.transform = '';
+      }
+
+      if (snap && (snap.width !== undefined || snap.height !== undefined)) {
+        applySizeToEl(el, snap.width ?? null, snap.height ?? null);
+      } else if (el.dataset.veBaseWidth !== undefined) {
+        applySizeToEl(el, null, null);
       }
 
       if (snap && snap.newText !== undefined) {
@@ -197,14 +255,53 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
     forceTick((n) => n + 1);
   }, []);
 
-  const computeDistanceGuides = useCallback((targetEl) => {
-    if (!targetEl) {
-      setDistanceGuides([]);
-      return;
-    }
-    const r = targetEl.getBoundingClientRect();
-    const parent = targetEl.parentElement || document.body;
-    const pr = parent.getBoundingClientRect();
+  // Cross-frame coordinate helpers (when rootRef lives inside an <iframe>)
+  const getTargetContext = useCallback(() => {
+    const rootEl = rootRef?.current || document.body;
+    const targetDoc = rootEl?.ownerDocument || document;
+    const targetWin = targetDoc?.defaultView || window;
+    const frameEl = targetWin && targetWin !== window ? targetWin.frameElement : null;
+    return { rootEl, targetDoc, targetWin, frameEl };
+  }, [rootRef]);
+
+  const toHostRect = useCallback(
+    (r) => {
+      const { targetWin, frameEl } = getTargetContext();
+      if (!frameEl || !frameEl.isConnected) {
+        return { top: r.top, left: r.left, width: r.width, height: r.height, right: r.right, bottom: r.bottom };
+      }
+      const fr = frameEl.getBoundingClientRect();
+      const scale = targetWin.innerWidth > 0 ? fr.width / targetWin.innerWidth : 1;
+      const top = fr.top + r.top * scale;
+      const left = fr.left + r.left * scale;
+      const width = r.width * scale;
+      const height = r.height * scale;
+      return { top, left, width, height, right: left + width, bottom: top + height };
+    },
+    [getTargetContext]
+  );
+
+  const toHostPoint = useCallback(
+    (cx, cy) => {
+      const { targetWin, frameEl } = getTargetContext();
+      if (!frameEl || !frameEl.isConnected) return { x: cx, y: cy };
+      const fr = frameEl.getBoundingClientRect();
+      const scale = targetWin.innerWidth > 0 ? fr.width / targetWin.innerWidth : 1;
+      return { x: fr.left + cx * scale, y: fr.top + cy * scale };
+    },
+    [getTargetContext]
+  );
+
+  const computeDistanceGuides = useCallback(
+    (targetEl) => {
+      if (!targetEl) {
+        setDistanceGuides([]);
+        return;
+      }
+      const { targetDoc } = getTargetContext();
+      const r = toHostRect(targetEl.getBoundingClientRect());
+      const parent = targetEl.parentElement || targetDoc.body;
+      const pr = toHostRect(parent.getBoundingClientRect());
     const guides = [];
 
     const topDist = Math.round(r.top - pr.top);
@@ -249,7 +346,9 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
       });
     }
     setDistanceGuides(guides);
-  }, []);
+    },
+    [getTargetContext, toHostRect]
+  );
 
   // Keyboard shortcuts: 'C' (Comment Mode) & 'Ctrl/Cmd+Z' (Undo) & 'Escape'
   useEffect(() => {
@@ -278,6 +377,10 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
           setCommentMode(false);
           return;
         }
+        if (selectedIds.length > 0) {
+          setSelectedIds([]);
+          return;
+        }
       }
 
       if (!isTyping && (e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !e.shiftKey) {
@@ -288,37 +391,77 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
 
       if (
         !isTyping &&
-        (e.code === 'KeyC' || e.key === 'c' || e.key === 'C') &&
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.altKey
+        !isStandby &&
+        editMode &&
+        !commentMode &&
+        selectedIds.length > 0 &&
+        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)
       ) {
         e.preventDefault();
-        setCommentMode((prev) => !prev);
-        setCommentDraft(null);
-        setActiveCommentId(null);
+        const step = e.shiftKey ? 10 : 1;
+        const ndx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const ndy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        pushHistory();
+        setEditsMap((prev) => {
+          const next = { ...prev };
+          selectedIds.forEach((id) => {
+            const el = elRegistryRef.current.get(id);
+            if (!el) return;
+            const existing = next[id] || {};
+            const finalDx = (existing.dx || 0) + ndx;
+            const finalDy = (existing.dy || 0) + ndy;
+            const rotate = existing.rotate || 0;
+            applyTransformToEl(el, finalDx, finalDy, rotate);
+            next[id] = {
+              ...existing,
+              selector: existing.selector || getUniqueSelector(el),
+              tag: el.tagName.toLowerCase(),
+              dx: finalDx,
+              dy: finalDy,
+            };
+          });
+          return next;
+        });
+        const primary = elRegistryRef.current.get(selectedIds[0]);
+        if (primary) computeDistanceGuides(primary);
+        forceTick((n) => n + 1);
+        return;
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commentMode, commentDraft, activeCommentId, commentsPanelOpen, handleUndo]);
+  }, [
+    commentMode,
+    commentDraft,
+    activeCommentId,
+    commentsPanelOpen,
+    handleUndo,
+    selectedIds,
+    editMode,
+    isStandby,
+    pushHistory,
+    computeDistanceGuides,
+  ]);
 
   // Custom comment bubble cursor when Comment Mode is active (disabled in standby)
   useEffect(() => {
+    const { targetDoc } = getTargetContext();
+    if (!targetDoc?.body) return undefined;
     if (!commentMode || isStandby) {
-      document.body.style.cursor = '';
-      return;
+      targetDoc.body.style.cursor = '';
+      return undefined;
     }
     const svgCursor =
       "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='%23f59e0b' stroke='%230f172a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E%3C/svg%3E\") 3 20, crosshair";
-    document.body.style.cursor = svgCursor;
+    targetDoc.body.style.cursor = svgCursor;
     return () => {
-      document.body.style.cursor = '';
+      if (targetDoc?.body) targetDoc.body.style.cursor = '';
     };
-  }, [commentMode, isStandby]);
+  }, [commentMode, isStandby, getTargetContext]);
 
   useEffect(() => {
+    const { targetWin } = getTargetContext();
     const refresh = () => {
       if (selectedIds.length === 1) {
         const el = elRegistryRef.current.get(selectedIds[0]);
@@ -326,13 +469,13 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
       }
       forceTick((n) => n + 1);
     };
-    window.addEventListener('scroll', refresh, { passive: true });
+    targetWin.addEventListener('scroll', refresh, { passive: true });
     window.addEventListener('resize', refresh);
     return () => {
-      window.removeEventListener('scroll', refresh);
+      targetWin.removeEventListener('scroll', refresh);
       window.removeEventListener('resize', refresh);
     };
-  }, [selectedIds, computeDistanceGuides]);
+  }, [selectedIds, computeDistanceGuides, getTargetContext]);
 
   useEffect(() => {
     if (!editMode || selectedIds.length === 0) {
@@ -351,16 +494,16 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
       return;
     }
 
-    const rootEl = rootRef?.current || document.body;
+    const { rootEl, targetDoc, targetWin } = getTargetContext();
 
     const handleMouseMove = (e) => {
       if (commentMode) {
-        const target = document.elementFromPoint(e.clientX, e.clientY);
+        const target = targetDoc.elementFromPoint(e.clientX, e.clientY);
         if (!target || isEditorUi(target) || !rootEl.contains(target) || target === rootEl) {
           setHoveredRect(null);
           return;
         }
-        const r = target.getBoundingClientRect();
+        const r = toHostRect(target.getBoundingClientRect());
         setHoveredRect({
           top: r.top,
           left: r.left,
@@ -373,6 +516,73 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
 
       if (dragStateRef.current) {
         const drag = dragStateRef.current;
+
+        if (drag.mode === 'rotate') {
+          const pointerAngle =
+            Math.atan2(e.clientY - drag.centerY, e.clientX - drag.centerX) * (180 / Math.PI);
+          let deltaAngle = pointerAngle - drag.startPointerAngle;
+          if (!drag.moved && Math.abs(deltaAngle) < 0.5) return;
+          drag.moved = true;
+
+          let nextAngle = drag.primaryBaseRotate + deltaAngle;
+          if (e.shiftKey) {
+            nextAngle = Math.round(nextAngle / 15) * 15;
+            deltaAngle = nextAngle - drag.primaryBaseRotate;
+          }
+
+          drag.currentDeltaAngle = deltaAngle;
+          drag.items.forEach((item) => {
+            const rawAngle = item.baseRotate + deltaAngle;
+            const normAngle = Math.round((((rawAngle % 360) + 540) % 360) - 180);
+            item.currentRotate = normAngle;
+            applyTransformToEl(item.el, item.baseDx, item.baseDy, normAngle);
+          });
+
+          setLockLabels([
+            `Rotate: ${drag.items[0]?.currentRotate ?? 0}°${e.shiftKey ? ' (15° snap)' : ''}`,
+          ]);
+          forceTick((n) => n + 1);
+          return;
+        }
+
+        if (drag.mode === 'resize') {
+          const rawDx = e.clientX - drag.startX;
+          const rawDy = e.clientY - drag.startY;
+          if (!drag.moved && Math.hypot(rawDx, rawDy) < 2) return;
+          drag.moved = true;
+
+          const { corner, initWidth, initHeight, baseDx, baseDy, baseRotate, el } = drag;
+          let newWidth = initWidth + (corner.includes('e') ? rawDx : -rawDx);
+          let newHeight = initHeight + (corner.includes('s') ? rawDy : -rawDy);
+
+          if (e.shiftKey && initHeight > 0) {
+            const aspect = initWidth / initHeight;
+            if (Math.abs(rawDx) >= Math.abs(rawDy)) {
+              newHeight = newWidth / aspect;
+            } else {
+              newWidth = newHeight * aspect;
+            }
+          }
+
+          newWidth = Math.max(20, Math.round(newWidth));
+          newHeight = Math.max(20, Math.round(newHeight));
+
+          const nextDx = corner.includes('w') ? baseDx + (initWidth - newWidth) : baseDx;
+          const nextDy = corner.includes('n') ? baseDy + (initHeight - newHeight) : baseDy;
+
+          drag.currentWidth = newWidth;
+          drag.currentHeight = newHeight;
+          drag.currentDx = nextDx;
+          drag.currentDy = nextDy;
+
+          applySizeToEl(el, newWidth, newHeight);
+          applyTransformToEl(el, nextDx, nextDy, baseRotate);
+          setLockLabels([`Size: ${newWidth}×${newHeight}px`]);
+          computeDistanceGuides(el);
+          forceTick((n) => n + 1);
+          return;
+        }
+
         const rawDx = e.clientX - drag.startX;
         const rawDy = e.clientY - drag.startY;
         if (!drag.moved && Math.hypot(rawDx, rawDy) < 3) return;
@@ -447,7 +657,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
         drag.currentDy = dy;
 
         drag.items.forEach((item) => {
-          applyTransformToEl(item.el, item.baseDx + dx, item.baseDy + dy);
+          applyTransformToEl(item.el, item.baseDx + dx, item.baseDy + dy, item.baseRotate);
         });
 
         setSnapGuides(activeGuides);
@@ -457,12 +667,12 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
         return;
       }
 
-      const target = document.elementFromPoint(e.clientX, e.clientY);
+      const target = targetDoc.elementFromPoint(e.clientX, e.clientY);
       if (!target || isEditorUi(target) || !rootEl.contains(target) || target === rootEl) {
         setHoveredRect(null);
         return;
       }
-      const r = target.getBoundingClientRect();
+      const r = toHostRect(target.getBoundingClientRect());
       setHoveredRect({
         top: r.top,
         left: r.left,
@@ -482,12 +692,13 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
         e.stopPropagation();
         const sectionEl = target.closest('section, header, footer');
         const headingEl = sectionEl ? sectionEl.querySelector('h1, h2, h3') : null;
+        const hostPt = toHostPoint(e.clientX, e.clientY);
         setActiveCommentId(null);
         setCommentDraft({
-          docX: Math.round(e.clientX + window.scrollX),
-          docY: Math.round(e.clientY + window.scrollY),
-          clientX: e.clientX,
-          clientY: e.clientY,
+          docX: Math.round(e.clientX + targetWin.scrollX),
+          docY: Math.round(e.clientY + targetWin.scrollY),
+          clientX: hostPt.x,
+          clientY: hostPt.y,
           text: '',
           target: {
             selector: getUniqueSelector(target),
@@ -544,6 +755,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
             el,
             baseDx: prev.dx || 0,
             baseDy: prev.dy || 0,
+            baseRotate: prev.rotate || 0,
           };
         })
         .filter(Boolean);
@@ -581,6 +793,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
       }
 
       dragStateRef.current = {
+        mode: 'move',
         startX: e.clientX,
         startY: e.clientY,
         moved: false,
@@ -598,6 +811,57 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
       dragStateRef.current = null;
       setSnapGuides([]);
       setLockLabels([]);
+
+      if (drag.mode === 'rotate') {
+        if (drag.moved && drag.currentDeltaAngle !== 0) {
+          pushHistory();
+          setEditsMap((prev) => {
+            const next = { ...prev };
+            drag.items.forEach((item) => {
+              const rect = item.el.getBoundingClientRect();
+              const existing = next[item.id] || {};
+              next[item.id] = {
+                ...existing,
+                selector: existing.selector || getUniqueSelector(item.el),
+                tag: item.el.tagName.toLowerCase(),
+                rotate: item.currentRotate ?? item.baseRotate,
+                rect: {
+                  width: Math.round(rect.width),
+                  height: Math.round(rect.height),
+                },
+              };
+            });
+            return next;
+          });
+        }
+        return;
+      }
+
+      if (drag.mode === 'resize') {
+        if (drag.moved) {
+          pushHistory();
+          setEditsMap((prev) => {
+            const existing = prev[drag.id] || {};
+            return {
+              ...prev,
+              [drag.id]: {
+                ...existing,
+                selector: existing.selector || getUniqueSelector(drag.el),
+                tag: drag.el.tagName.toLowerCase(),
+                width: drag.currentWidth,
+                height: drag.currentHeight,
+                dx: Math.round(drag.currentDx),
+                dy: Math.round(drag.currentDy),
+                rect: {
+                  width: drag.currentWidth,
+                  height: drag.currentHeight,
+                },
+              },
+            };
+          });
+        }
+        return;
+      }
 
       if (drag.moved && (drag.currentDx !== 0 || drag.currentDy !== 0)) {
         pushHistory();
@@ -672,18 +936,20 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
       }
     };
 
-    window.addEventListener('mousemove', handleMouseMove, true);
-    window.addEventListener('mousedown', handleMouseDown, true);
+    targetWin.addEventListener('mousemove', handleMouseMove, true);
+    targetWin.addEventListener('mousedown', handleMouseDown, true);
+    targetWin.addEventListener('mouseup', handleMouseUp, true);
     window.addEventListener('mouseup', handleMouseUp, true);
-    window.addEventListener('dblclick', handleDoubleClick, true);
-    window.addEventListener('click', handleClickCapture, true);
+    targetWin.addEventListener('dblclick', handleDoubleClick, true);
+    targetWin.addEventListener('click', handleClickCapture, true);
 
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove, true);
-      window.removeEventListener('mousedown', handleMouseDown, true);
+      targetWin.removeEventListener('mousemove', handleMouseMove, true);
+      targetWin.removeEventListener('mousedown', handleMouseDown, true);
+      targetWin.removeEventListener('mouseup', handleMouseUp, true);
       window.removeEventListener('mouseup', handleMouseUp, true);
-      window.removeEventListener('dblclick', handleDoubleClick, true);
-      window.removeEventListener('click', handleClickCapture, true);
+      targetWin.removeEventListener('dblclick', handleDoubleClick, true);
+      targetWin.removeEventListener('click', handleClickCapture, true);
     };
   }, [
     isStandby,
@@ -697,6 +963,9 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
     expandWithGroups,
     computeDistanceGuides,
     pushHistory,
+    getTargetContext,
+    toHostRect,
+    toHostPoint,
   ]);
 
   const handleGroupSelected = () => {
@@ -732,12 +1001,210 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
     }, 450);
   };
 
+  const startRotate = (e, primaryId) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const primaryEl = elRegistryRef.current.get(primaryId);
+    if (!primaryEl) return;
+    const rect = toHostRect(primaryEl.getBoundingClientRect());
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const startPointerAngle = Math.atan2(e.clientY - centerY, e.clientX - centerX) * (180 / Math.PI);
+
+    const items = selectedIds
+      .map((id) => {
+        const el = elRegistryRef.current.get(id);
+        if (!el) return null;
+        const prev = editsMap[id] || {};
+        return {
+          id,
+          el,
+          baseDx: prev.dx || 0,
+          baseDy: prev.dy || 0,
+          baseRotate: prev.rotate || 0,
+          currentRotate: prev.rotate || 0,
+        };
+      })
+      .filter(Boolean);
+
+    if (items.length === 0) return;
+
+    dragStateRef.current = {
+      mode: 'rotate',
+      moved: false,
+      centerX,
+      centerY,
+      startPointerAngle,
+      primaryBaseRotate: items[0].baseRotate,
+      currentDeltaAngle: 0,
+      items,
+    };
+
+    const { targetWin } = getTargetContext();
+    const onWinMove = (ev) => {
+      const drag = dragStateRef.current;
+      if (!drag || drag.mode !== 'rotate') return;
+      const pt = ev.view === targetWin ? toHostPoint(ev.clientX, ev.clientY) : { x: ev.clientX, y: ev.clientY };
+      const pointerAngle = Math.atan2(pt.y - drag.centerY, pt.x - drag.centerX) * (180 / Math.PI);
+      let deltaAngle = pointerAngle - drag.startPointerAngle;
+      if (!drag.moved && Math.abs(deltaAngle) < 0.5) return;
+      drag.moved = true;
+
+      let nextAngle = drag.primaryBaseRotate + deltaAngle;
+      if (ev.shiftKey) {
+        nextAngle = Math.round(nextAngle / 15) * 15;
+        deltaAngle = nextAngle - drag.primaryBaseRotate;
+      }
+      drag.currentDeltaAngle = deltaAngle;
+      drag.items.forEach((item) => {
+        const rawAngle = item.baseRotate + deltaAngle;
+        const normAngle = Math.round((((rawAngle % 360) + 540) % 360) - 180);
+        item.currentRotate = normAngle;
+        applyTransformToEl(item.el, item.baseDx, item.baseDy, normAngle);
+      });
+      setLockLabels([`Rotate: ${drag.items[0]?.currentRotate ?? 0}°${ev.shiftKey ? ' (15° snap)' : ''}`]);
+      forceTick((n) => n + 1);
+    };
+    const onWinUp = () => {
+      window.removeEventListener('mousemove', onWinMove, true);
+      window.removeEventListener('mouseup', onWinUp, true);
+      targetWin.removeEventListener('mousemove', onWinMove, true);
+      targetWin.removeEventListener('mouseup', onWinUp, true);
+      const drag = dragStateRef.current;
+      if (!drag || drag.mode !== 'rotate') return;
+      dragStateRef.current = null;
+      setLockLabels([]);
+      if (drag.moved && drag.currentDeltaAngle !== 0) {
+        pushHistory();
+        setEditsMap((prev) => {
+          const next = { ...prev };
+          drag.items.forEach((item) => {
+            const r = item.el.getBoundingClientRect();
+            const existing = next[item.id] || {};
+            next[item.id] = {
+              ...existing,
+              selector: existing.selector || getUniqueSelector(item.el),
+              tag: item.el.tagName.toLowerCase(),
+              rotate: item.currentRotate ?? item.baseRotate,
+              rect: { width: Math.round(r.width), height: Math.round(r.height) },
+            };
+          });
+          return next;
+        });
+      }
+    };
+    window.addEventListener('mousemove', onWinMove, true);
+    window.addEventListener('mouseup', onWinUp, true);
+    if (targetWin !== window) {
+      targetWin.addEventListener('mousemove', onWinMove, true);
+      targetWin.addEventListener('mouseup', onWinUp, true);
+    }
+  };
+
+  const startResize = (e, id, corner) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const el = elRegistryRef.current.get(id);
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const prev = editsMap[id] || {};
+    dragStateRef.current = {
+      mode: 'resize',
+      moved: false,
+      id,
+      el,
+      corner,
+      startX: e.clientX,
+      startY: e.clientY,
+      initWidth: rect.width,
+      initHeight: rect.height,
+      baseDx: prev.dx || 0,
+      baseDy: prev.dy || 0,
+      baseRotate: prev.rotate || 0,
+      currentWidth: Math.round(rect.width),
+      currentHeight: Math.round(rect.height),
+      currentDx: prev.dx || 0,
+      currentDy: prev.dy || 0,
+    };
+
+    const { targetWin } = getTargetContext();
+    const onWinMove = (ev) => {
+      const drag = dragStateRef.current;
+      if (!drag || drag.mode !== 'resize') return;
+      const pt = ev.view === targetWin ? toHostPoint(ev.clientX, ev.clientY) : { x: ev.clientX, y: ev.clientY };
+      const rawDx = pt.x - drag.startX;
+      const rawDy = pt.y - drag.startY;
+      if (!drag.moved && Math.hypot(rawDx, rawDy) < 2) return;
+      drag.moved = true;
+
+      let newWidth = drag.initWidth + (drag.corner.includes('e') ? rawDx : -rawDx);
+      let newHeight = drag.initHeight + (drag.corner.includes('s') ? rawDy : -rawDy);
+      if (ev.shiftKey && drag.initHeight > 0) {
+        const aspect = drag.initWidth / drag.initHeight;
+        if (Math.abs(rawDx) >= Math.abs(rawDy)) newHeight = newWidth / aspect;
+        else newWidth = newHeight * aspect;
+      }
+      newWidth = Math.max(20, Math.round(newWidth));
+      newHeight = Math.max(20, Math.round(newHeight));
+      const nextDx = drag.corner.includes('w') ? drag.baseDx + (drag.initWidth - newWidth) : drag.baseDx;
+      const nextDy = drag.corner.includes('n') ? drag.baseDy + (drag.initHeight - newHeight) : drag.baseDy;
+      drag.currentWidth = newWidth;
+      drag.currentHeight = newHeight;
+      drag.currentDx = nextDx;
+      drag.currentDy = nextDy;
+
+      applySizeToEl(drag.el, newWidth, newHeight);
+      applyTransformToEl(drag.el, nextDx, nextDy, drag.baseRotate);
+      setLockLabels([`Size: ${newWidth}×${newHeight}px`]);
+      computeDistanceGuides(drag.el);
+      forceTick((n) => n + 1);
+    };
+    const onWinUp = () => {
+      window.removeEventListener('mousemove', onWinMove, true);
+      window.removeEventListener('mouseup', onWinUp, true);
+      targetWin.removeEventListener('mousemove', onWinMove, true);
+      targetWin.removeEventListener('mouseup', onWinUp, true);
+      const drag = dragStateRef.current;
+      if (!drag || drag.mode !== 'resize') return;
+      dragStateRef.current = null;
+      setLockLabels([]);
+      if (drag.moved) {
+        pushHistory();
+        setEditsMap((prevMap) => {
+          const existing = prevMap[drag.id] || {};
+          return {
+            ...prevMap,
+            [drag.id]: {
+              ...existing,
+              selector: existing.selector || getUniqueSelector(drag.el),
+              tag: drag.el.tagName.toLowerCase(),
+              width: drag.currentWidth,
+              height: drag.currentHeight,
+              dx: Math.round(drag.currentDx),
+              dy: Math.round(drag.currentDy),
+              rect: { width: drag.currentWidth, height: drag.currentHeight },
+            },
+          };
+        });
+      }
+    };
+    window.addEventListener('mousemove', onWinMove, true);
+    window.addEventListener('mouseup', onWinUp, true);
+    if (targetWin !== window) {
+      targetWin.addEventListener('mousemove', onWinMove, true);
+      targetWin.addEventListener('mouseup', onWinUp, true);
+    }
+  };
+
   const handleResetAll = () => {
     pushHistory();
     elRegistryRef.current.forEach((el) => {
       const targetTransform =
         el.dataset.veBaseTransform !== undefined ? el.dataset.veBaseTransform : '';
       animateElTransformReset(el, targetTransform);
+      if (el.dataset.veBaseWidth !== undefined) {
+        applySizeToEl(el, null, null);
+      }
       if (el.dataset.veOriginalText !== undefined) {
         el.innerText = el.dataset.veOriginalText;
       }
@@ -800,7 +1267,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
   const openComments = comments.filter((c) => !c.resolved);
   const solvedComments = comments.filter((c) => c.resolved);
 
-  const buildPatchCode = () => {
+  const buildPatchPayload = useCallback(() => {
     const changes = Object.entries(editsMap).map(([id, data]) => ({
       id,
       selector: data.selector,
@@ -809,12 +1276,17 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
         ? { originalText: data.originalText, newText: data.newText }
         : {}),
       ...(data.dx || data.dy ? { offset: { dx: data.dx || 0, dy: data.dy || 0 } } : {}),
+      ...(data.rotate ? { rotate: data.rotate } : {}),
+      ...(data.width !== undefined || data.height !== undefined
+        ? { size: { width: data.width, height: data.height } }
+        : {}),
       groupId: findGroupForId(id) || undefined,
     }));
 
-    const payload = {
-      type: 'AMLAKBAZ_VISUAL_PATCH_V1',
+    return {
+      type: 'VISUAL_EDITOR_PATCH_V1',
       page: pageLabel,
+      title: document.title || pageLabel,
       generatedAt: new Date().toISOString(),
       groups: Object.entries(groups).map(([groupId, memberIds]) => ({
         groupId,
@@ -832,7 +1304,261 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
         position: { x: c.docX, y: c.docY },
       })),
     };
-    return JSON.stringify(payload, null, 2);
+  }, [editsMap, groups, openComments, pageLabel, findGroupForId]);
+
+  const buildPatchCode = () => JSON.stringify(buildPatchPayload(), null, 2);
+
+  // Sync current page edits & comments + UI state to Desktop host
+  useEffect(() => {
+    if (isApplyingExternalRef.current) {
+      isApplyingExternalRef.current = false;
+      return;
+    }
+    if (typeof window !== 'undefined' && window.__veHostBridge?.syncTabState) {
+      const payload = buildPatchPayload();
+      const hasGrp = selectedIds.some((id) => Boolean(findGroupForId(id)));
+      window.__veHostBridge.syncTabState({
+        ...payload,
+        uiState: {
+          editMode,
+          commentMode,
+          commentsPanelOpen,
+          showGrid,
+          selectedCount: selectedIds.length,
+          hasActiveGroup: hasGrp,
+          undoCount,
+          totalChangesCount:
+            Object.keys(editsMap).length + Object.keys(groups).length + openComments.length,
+          openCommentsCount: openComments.length,
+          solvedCommentsCount: solvedComments.length,
+          isStandby,
+        },
+      });
+    }
+  }, [
+    buildPatchPayload,
+    editMode,
+    commentMode,
+    commentsPanelOpen,
+    showGrid,
+    selectedIds,
+    findGroupForId,
+    undoCount,
+    editsMap,
+    groups,
+    openComments.length,
+    solvedComments.length,
+    isStandby,
+  ]);
+
+  // Expose command dispatcher to parent (e.g. BrowserCanvasApp merged top bar)
+  useEffect(() => {
+    const dispatch = (cmd) => {
+      switch (cmd) {
+        case 'toggleEdit':
+          setEditMode((v) => !v);
+          setCommentMode(false);
+          break;
+        case 'toggleComment':
+          setCommentMode((v) => !v);
+          setCommentDraft(null);
+          break;
+        case 'toggleCommentsPanel':
+          setCommentsPanelOpen((v) => !v);
+          break;
+        case 'toggleGrid':
+          setShowGrid((v) => !v);
+          break;
+        case 'group':
+          handleGroupSelected();
+          break;
+        case 'ungroup':
+          handleUngroupSelected();
+          break;
+        case 'undo':
+          handleUndo();
+          break;
+        case 'reset':
+          handleResetAll();
+          break;
+        case 'openExport':
+          setExportOpen(true);
+          break;
+        case 'copyPatch':
+          handleCopyCode();
+          break;
+        case 'enterStandby':
+          setIsStandby(true);
+          setCommentMode(false);
+          setCommentDraft(null);
+          setActiveCommentId(null);
+          setCommentsPanelOpen(false);
+          setSelectedIds([]);
+          setHoveredRect(null);
+          setSnapGuides([]);
+          setDistanceGuides([]);
+          setLockLabels([]);
+          break;
+        case 'resumeStandby':
+          setIsStandby(false);
+          break;
+        default:
+          break;
+      }
+    };
+
+    if (commandRef) {
+      commandRef.current = dispatch;
+    }
+    if (typeof window !== 'undefined' && window.__veHostBridge?.onEditorCommand) {
+      window.__veHostBridge.onEditorCommand(dispatch);
+    }
+  });
+
+  // Notify parent of UI state changes + vertical rail markers when onUiStateChange is provided
+  useEffect(() => {
+    if (!onUiStateChange) return;
+    const { targetDoc, targetWin } = getTargetContext();
+    const scrollH = Math.max(
+      1,
+      targetDoc.documentElement?.scrollHeight || targetDoc.body?.scrollHeight || 1
+    );
+    const markers = [];
+
+    Object.entries(editsMap).forEach(([id]) => {
+      const el = elRegistryRef.current.get(id);
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const docY = r.top + r.height / 2 + targetWin.scrollY;
+      const yPct = Math.min(98, Math.max(2, (docY / scrollH) * 100));
+      markers.push({ id: `edit-${id}`, type: 'edit', yPct });
+    });
+
+    openComments.forEach((c) => {
+      const yPct = Math.min(98, Math.max(2, (c.docY / scrollH) * 100));
+      markers.push({ id: `comment-${c.id}`, type: 'comment', yPct });
+    });
+
+    const hasGrp = selectedIds.some((id) => Boolean(findGroupForId(id)));
+    onUiStateChange({
+      editMode,
+      commentMode,
+      commentsPanelOpen,
+      showGrid,
+      selectedCount: selectedIds.length,
+      hasActiveGroup: hasGrp,
+      undoCount,
+      totalChangesCount:
+        Object.keys(editsMap).length + Object.keys(groups).length + openComments.length,
+      openCommentsCount: openComments.length,
+      solvedCommentsCount: solvedComments.length,
+      isStandby,
+      markers,
+    });
+  }, [
+    onUiStateChange,
+    getTargetContext,
+    editMode,
+    commentMode,
+    commentsPanelOpen,
+    showGrid,
+    selectedIds,
+    findGroupForId,
+    undoCount,
+    editsMap,
+    groups,
+    openComments,
+    solvedComments.length,
+    isStandby,
+  ]);
+
+  // Apply Universal edits/comments pushed from Desktop host onto variant frames
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.__veHostBridge?.onUniversalSync) return;
+    window.__veHostBridge.onUniversalSync((universalPatch) => {
+      if (!universalPatch) return;
+      isApplyingExternalRef.current = true;
+
+      if (Array.isArray(universalPatch.changes)) {
+        setEditsMap((prev) => {
+          const next = { ...prev };
+          universalPatch.changes.forEach((ch) => {
+            if (!ch.selector) return;
+            let el = null;
+            try {
+              el = document.querySelector(ch.selector);
+            } catch {
+              el = null;
+            }
+            if (!el) return;
+            const id = ensureElementId(el);
+            const dx = ch.offset?.dx || 0;
+            const dy = ch.offset?.dy || 0;
+            const rotate = ch.rotate || 0;
+            applyTransformToEl(el, dx, dy, rotate);
+            if (ch.size) {
+              applySizeToEl(el, ch.size.width ?? null, ch.size.height ?? null);
+            }
+            if (ch.newText !== undefined) {
+              if (el.dataset.veOriginalText === undefined) {
+                el.dataset.veOriginalText = el.innerText;
+              }
+              el.innerText = ch.newText;
+            }
+            next[id] = {
+              ...(next[id] || {}),
+              selector: ch.selector,
+              tag: ch.tag || el.tagName.toLowerCase(),
+              dx,
+              dy,
+              rotate,
+              ...(ch.size ? { width: ch.size.width, height: ch.size.height } : {}),
+              ...(ch.newText !== undefined
+                ? { originalText: ch.originalText, newText: ch.newText }
+                : {}),
+            };
+          });
+          return next;
+        });
+      }
+
+      if (Array.isArray(universalPatch.comments)) {
+        setComments((prev) => {
+          const existingIds = new Set(prev.map((c) => c.id));
+          const merged = [...prev];
+          universalPatch.comments.forEach((uc) => {
+            if (!existingIds.has(uc.id)) {
+              merged.push({
+                id: uc.id,
+                text: uc.comment,
+                docX: uc.position?.x || 100,
+                docY: uc.position?.y || 100,
+                resolved: false,
+                target: uc.target,
+                section: uc.section,
+              });
+            }
+          });
+          return merged;
+        });
+      }
+      forceTick((n) => n + 1);
+    });
+  }, [ensureElementId]);
+
+  const handleCopyAllTabsCode = async () => {
+    try {
+      if (window.__veHostBridge?.requestAllTabsPatch) {
+        const allPayload = await window.__veHostBridge.requestAllTabsPatch();
+        await navigator.clipboard.writeText(JSON.stringify(allPayload, null, 2));
+      } else {
+        await navigator.clipboard.writeText(buildPatchCode());
+      }
+      setCopiedAll(true);
+      setTimeout(() => setCopiedAll(false), 2000);
+    } catch {
+      // ignore
+    }
   };
 
   const handleCopyCode = async () => {
@@ -845,15 +1571,25 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
     }
   };
 
+  const { targetWin: curTargetWin, frameEl: curFrameEl } = getTargetContext();
   const selectedBoxes = selectedIds
     .map((id) => {
       const el = elRegistryRef.current.get(id);
       if (!el) return null;
-      const r = el.getBoundingClientRect();
-      const pr = (el.parentElement || document.body).getBoundingClientRect();
+      const r = toHostRect(el.getBoundingClientRect());
+      const pr = toHostRect((el.parentElement || document.body).getBoundingClientRect());
       const ratio = r.height > 0 ? (r.width / r.height).toFixed(2) : '—';
       const pctW = pr.width > 0 ? Math.round((r.width / pr.width) * 100) : 100;
-      return { id, rect: r, ratio, pctW, tag: el.tagName.toLowerCase(), groupId: findGroupForId(id) };
+      const rotate = editsMap[id]?.rotate || 0;
+      return {
+        id,
+        rect: r,
+        ratio,
+        pctW,
+        rotate,
+        tag: el.tagName.toLowerCase(),
+        groupId: findGroupForId(id),
+      };
     })
     .filter(Boolean);
 
@@ -871,27 +1607,41 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
           "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
       }}
     >
-      {/* 12-Column + Baseline Layout Grid Overlay */}
-      {!isStandby && showGrid && (
-        <div
-          aria-hidden="true"
-          className="fixed inset-0 z-[9990] pointer-events-none"
-          style={{
-            backgroundImage:
-              'linear-gradient(to bottom, rgba(37, 99, 235, 0.08) 1px, transparent 1px)',
-            backgroundSize: '100% 24px',
-          }}
-        >
-          <div className="w-full max-w-[1280px] h-full mx-auto px-4 sm:px-8 lg:px-10 grid grid-cols-4 sm:grid-cols-8 lg:grid-cols-12 gap-4 sm:gap-6">
-            {Array.from({ length: 12 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="h-full bg-rose-500/[0.06] border-x border-rose-500/15"
-              />
-            ))}
+      {/* 12-Column + Baseline Layout Grid Overlay (constrained to frame when rootRef is provided) */}
+      {!isStandby && showGrid && (() => {
+        const gridBounds = curFrameEl
+          ? (() => {
+              const r = curFrameEl.getBoundingClientRect();
+              return { top: r.top, left: r.left, width: r.width, height: r.height };
+            })()
+          : rootRef?.current
+            ? (() => {
+                const r = rootRef.current.getBoundingClientRect();
+                return { top: r.top, left: r.left, width: r.width, height: r.height };
+              })()
+            : { top: 0, left: 0, right: 0, bottom: 0 };
+        return (
+          <div
+            aria-hidden="true"
+            className="fixed z-[9990] pointer-events-none overflow-hidden"
+            style={{
+              ...gridBounds,
+              backgroundImage:
+                'linear-gradient(to bottom, rgba(37, 99, 235, 0.08) 1px, transparent 1px)',
+              backgroundSize: '100% 24px',
+            }}
+          >
+            <div className="w-full h-full px-4 sm:px-8 grid grid-cols-4 sm:grid-cols-8 lg:grid-cols-12 gap-4 sm:gap-6">
+              {Array.from({ length: 12 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="h-full bg-rose-500/[0.06] border-x border-rose-500/15"
+                />
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Hover Outline */}
       {!isStandby && (editMode || commentMode) && hoveredRect && (
@@ -919,8 +1669,9 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
 
       {/* Unresolved Comment Pins (Solved comments & standby mode hide canvas overlays) */}
       {!isStandby && openComments.map((c, idx) => {
-        const vx = c.docX - window.scrollX;
-        const vy = c.docY - window.scrollY;
+        const pt = toHostPoint(c.docX - curTargetWin.scrollX, c.docY - curTargetWin.scrollY);
+        const vx = pt.x;
+        const vy = pt.y;
         const isActive = activeCommentId === c.id;
         return (
           <div
@@ -952,9 +1703,9 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
                   <button
                     type="button"
                     onClick={() => setActiveCommentId(null)}
-                    className="text-slate-400 hover:text-slate-700 text-[15px] leading-none cursor-pointer"
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
                   >
-                    ×
+                    <X size={14} strokeWidth={2.2} />
                   </button>
                 </div>
                 <p
@@ -969,9 +1720,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
                     onClick={() => handleResolveComment(c.id)}
                     className="inline-flex items-center gap-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
                   >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
+                    <Check size={12} strokeWidth={2.5} />
                     <span>Solve</span>
                   </button>
                   <div className="flex items-center gap-1">
@@ -1071,7 +1820,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
 
       {/* Comments Panel (New/Open vs Solved) */}
       {commentsPanelOpen && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[9998] w-[320px] max-w-[94vw] rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-200 overflow-hidden text-left">
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[9998] w-[340px] max-w-[94vw] rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-200 overflow-hidden text-left">
           <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-100 bg-slate-50">
             <div className="inline-flex rounded-full bg-slate-200/70 p-0.5 text-[11px] font-semibold">
               <button
@@ -1164,9 +1913,10 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
         </div>
       )}
 
-      {/* Selected Element Outlines + Dimensions & Ratio HUD */}
+      {/* Selected Element Outlines + Dimensions, Rotation & Resize Handles */}
       {!isStandby &&
         editMode &&
+        !commentMode &&
         selectedBoxes.map((box, idx) => (
           <div
             key={box.id}
@@ -1174,7 +1924,7 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
             className={`fixed z-[9992] pointer-events-none rounded-sm ${
               box.groupId
                 ? 'border-2 border-violet-500 bg-violet-500/[0.04]'
-                : 'border-2 border-blue-600 bg-blue-500/[0.04]'
+                : 'border-2 border-blue-500 bg-blue-500/[0.04]'
             }`}
             style={{
               top: box.rect.top,
@@ -1184,21 +1934,65 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
             }}
           >
             {idx === 0 && (
-              <div className="absolute -top-6 left-0 flex items-center gap-1.5 rounded-full bg-slate-900 text-white text-[10px] font-mono px-2.5 py-0.5 shadow-md whitespace-nowrap">
-                <span>
-                  {Math.round(box.rect.width)}×{Math.round(box.rect.height)}px
-                </span>
-                <span className="text-slate-400">•</span>
-                <span className="text-sky-300">ratio {box.ratio}</span>
-                <span className="text-slate-400">•</span>
-                <span className="text-emerald-300">{box.pctW}% w</span>
-                {box.groupId && (
-                  <>
-                    <span className="text-slate-400">•</span>
-                    <span className="text-violet-300">{box.groupId}</span>
-                  </>
-                )}
-              </div>
+              <>
+                {/* Dimensions & Angle HUD */}
+                <div className="absolute -top-7 left-0 flex items-center gap-1.5 rounded-full bg-slate-950/95 border border-white/10 text-white text-[10.5px] font-mono px-2.5 py-0.5 shadow-lg whitespace-nowrap">
+                  <span>
+                    {Math.round(box.rect.width)}×{Math.round(box.rect.height)}px
+                  </span>
+                  {box.rotate !== 0 && (
+                    <>
+                      <span className="text-slate-500">•</span>
+                      <span className="text-amber-300">{box.rotate}°</span>
+                    </>
+                  )}
+                  <span className="text-slate-500">•</span>
+                  <span className="text-sky-300">ratio {box.ratio}</span>
+                  <span className="text-slate-500">•</span>
+                  <span className="text-emerald-300">{box.pctW}% w</span>
+                  {box.groupId && (
+                    <>
+                      <span className="text-slate-500">•</span>
+                      <span className="text-violet-300">{box.groupId}</span>
+                    </>
+                  )}
+                </div>
+
+                {/* Top Rotation Handle */}
+                <div className="absolute -top-9 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none">
+                  <button
+                    type="button"
+                    title="Drag to rotate (Hold Shift for 15° snap)"
+                    onMouseDown={(e) => startRotate(e, box.id)}
+                    className="pointer-events-auto w-6 h-6 rounded-full bg-white text-blue-600 border-2 border-blue-500 shadow-md flex items-center justify-center cursor-grab active:cursor-grabbing hover:scale-110 transition-transform"
+                  >
+                    <RotateCw size={12} strokeWidth={2.5} />
+                  </button>
+                  <div className="w-[1.5px] h-3 bg-blue-500" />
+                </div>
+
+                {/* 4 Corner Resize Handles */}
+                <div
+                  onMouseDown={(e) => startResize(e, box.id, 'nw')}
+                  title="Drag to resize (Hold Shift to lock aspect ratio)"
+                  className="pointer-events-auto absolute -top-1.5 -left-1.5 w-3 h-3 rounded-sm bg-white border-2 border-blue-500 shadow cursor-nwse-resize hover:scale-125 transition-transform"
+                />
+                <div
+                  onMouseDown={(e) => startResize(e, box.id, 'ne')}
+                  title="Drag to resize (Hold Shift to lock aspect ratio)"
+                  className="pointer-events-auto absolute -top-1.5 -right-1.5 w-3 h-3 rounded-sm bg-white border-2 border-blue-500 shadow cursor-nesw-resize hover:scale-125 transition-transform"
+                />
+                <div
+                  onMouseDown={(e) => startResize(e, box.id, 'sw')}
+                  title="Drag to resize (Hold Shift to lock aspect ratio)"
+                  className="pointer-events-auto absolute -bottom-1.5 -left-1.5 w-3 h-3 rounded-sm bg-white border-2 border-blue-500 shadow cursor-nesw-resize hover:scale-125 transition-transform"
+                />
+                <div
+                  onMouseDown={(e) => startResize(e, box.id, 'se')}
+                  title="Drag to resize (Hold Shift to lock aspect ratio)"
+                  className="pointer-events-auto absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-sm bg-white border-2 border-blue-500 shadow cursor-nwse-resize hover:scale-125 transition-transform"
+                />
+              </>
             )}
           </div>
         ))}
@@ -1258,52 +2052,104 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
         </div>
       )}
 
-      {/* Sticky Bottom Icon-Based English Admin Console */}
-      <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[9998] max-w-[96vw]">
+      {/* Sticky Bottom Floating Visual Editor Console (hidden when Electron app layer renders it) */}
+      {!hideConsole && (isCollapsed ? (
+        <div className="fixed bottom-4 left-5 z-[9998] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]">
+          <ConsoleTipButton
+            tooltip="Open Visual Editor"
+            onClick={() => setIsCollapsed(false)}
+            style={{
+              boxShadow:
+                '0 2px 4px rgba(15,23,42,0.05), 0 8px 16px rgba(15,23,42,0.08), 0 20px 40px rgba(15,23,42,0.12)',
+            }}
+            className="relative w-11 h-11 rounded-full bg-white/95 hover:bg-white backdrop-blur-xl text-slate-800 flex items-center justify-center border border-slate-900/10 transition-all duration-300 hover:scale-110 active:scale-95 cursor-pointer"
+          >
+            <MousePointer2 size={17} strokeWidth={2.1} />
+            {totalChangesCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[19px] h-[19px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-mono font-bold flex items-center justify-center border-2 border-white">
+                {totalChangesCount}
+              </span>
+            )}
+          </ConsoleTipButton>
+        </div>
+      ) : (
+      <div
+        data-ve-console-box="true"
+        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[9998] max-w-[96vw] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      >
         {isStandby ? (
-          <div className="inline-flex items-center gap-2 rounded-full bg-[#0f172a]/90 backdrop-blur-md text-white px-3 py-1.5 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.5)] border border-white/15">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300 pl-1">
+          <div
+            style={{
+              boxShadow:
+                '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10), 0 40px 80px rgba(15,23,42,0.08)',
+            }}
+            className="inline-flex items-center gap-2 rounded-full bg-white/95 backdrop-blur-xl text-slate-800 px-3 py-2 border border-slate-900/10"
+          >
+            <ConsoleTipButton
+              tooltip="Minimize to Left Dot"
+              onClick={() => setIsCollapsed(true)}
+              className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:bg-slate-900/5 text-slate-500 hover:text-slate-900 transition-all cursor-pointer"
+            >
+              <Minimize2 size={15} strokeWidth={2} />
+            </ConsoleTipButton>
+            <span className="inline-flex items-center gap-2 text-[12.5px] font-semibold text-slate-500 px-1.5">
               <span className="w-2 h-2 rounded-full bg-slate-400" />
               <span>Standby</span>
             </span>
             <ConsoleTipButton
               tooltip="Copy Patch Code"
               onClick={handleCopyCode}
-              className={`h-7 rounded-full px-2.5 flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+              className={`h-8 rounded-full px-3 inline-flex items-center justify-center gap-1.5 text-[12.5px] font-semibold transition-all cursor-pointer ${
                 copied
-                  ? 'bg-sky-400 text-slate-950'
-                  : 'bg-white/10 hover:bg-white/20 text-white'
+                  ? 'bg-sky-500 text-white'
+                  : 'hover:bg-slate-900/5 text-slate-700'
               }`}
             >
-              <span>{copied ? 'Copied ✓' : 'Copy Code'}</span>
+              {copied ? <Check size={15} strokeWidth={2.2} /> : <Copy size={15} strokeWidth={2} />}
+              <span>{copied ? 'Copied' : 'Copy Code'}</span>
             </ConsoleTipButton>
             <ConsoleTipButton
               tooltip="Resume Visual Editor"
               onClick={() => setIsStandby(false)}
-              className="h-7 rounded-full px-3 flex items-center gap-1 text-[11px] font-bold bg-blue-600 hover:bg-blue-500 text-white transition-colors cursor-pointer"
+              className="h-8 rounded-full px-3.5 inline-flex items-center justify-center gap-1.5 text-[12.5px] font-bold bg-blue-600 hover:bg-blue-500 text-white transition-all cursor-pointer shadow-sm"
             >
+              <Play size={13} strokeWidth={2.4} />
               <span>Resume</span>
             </ConsoleTipButton>
           </div>
         ) : (
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-[#0f172a]/95 backdrop-blur-md text-white px-2.5 py-1.5 shadow-[0_18px_40px_-10px_rgba(15,23,42,0.55)] border border-white/15">
+        <div
+          style={{
+            boxShadow:
+              '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10), 0 40px 80px rgba(15,23,42,0.08)',
+          }}
+          className="inline-flex items-center gap-1 rounded-full bg-white/95 backdrop-blur-xl text-slate-800 px-2.5 py-1.5 border border-slate-900/10"
+        >
+          {/* Collapse to Left Dot */}
+          <ConsoleTipButton
+            tooltip="Minimize to Left Dot"
+            onClick={() => setIsCollapsed(true)}
+            className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 hover:bg-slate-900/5 text-slate-500 hover:text-slate-900 transition-all cursor-pointer"
+          >
+            <Minimize2 size={16} strokeWidth={2} />
+          </ConsoleTipButton>
+
+          <div className="w-px h-5 bg-slate-900/10 mx-0.5" />
+
           {/* Select / Edit Mode */}
           <ConsoleTipButton
-            tooltip={editMode && !commentMode ? 'Select & Edit (Active)' : 'Select & Edit'}
+            tooltip={editMode && !commentMode ? 'Select & Transform (Active)' : 'Select & Transform'}
             onClick={() => {
               setEditMode((v) => !v);
               setCommentMode(false);
             }}
-            className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer ${
               editMode && !commentMode
-                ? 'bg-blue-600 text-white'
-                : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
             }`}
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z" />
-              <path d="M13 13l6 6" />
-            </svg>
+            <MousePointer2 size={17} strokeWidth={2} />
           </ConsoleTipButton>
 
           {/* Comment Mode (Shortcut: C) */}
@@ -1314,37 +2160,28 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
               setCommentMode((v) => !v);
               setCommentDraft(null);
             }}
-            className={`h-8 px-2.5 rounded-full flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`h-9 px-3 rounded-full flex items-center justify-center gap-1.5 shrink-0 transition-all cursor-pointer ${
               commentMode
-                ? 'bg-amber-400 text-slate-950'
-                : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                ? 'bg-amber-400 text-slate-950 shadow-sm'
+                : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
             }`}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
-            <span className="text-[10px] font-mono font-bold opacity-80">C</span>
+            <MessageSquare size={16} strokeWidth={2} />
+            <span className="text-[11px] font-mono font-bold opacity-80 leading-none">C</span>
           </ConsoleTipButton>
 
           {/* Comments List (New / Solved) */}
           <ConsoleTipButton
             tooltip="View New & Solved Comments"
             onClick={() => setCommentsPanelOpen((v) => !v)}
-            className={`h-8 px-2.5 rounded-full flex items-center gap-1 transition-colors cursor-pointer ${
+            className={`h-9 px-3 rounded-full flex items-center justify-center gap-1.5 shrink-0 transition-all cursor-pointer ${
               commentsPanelOpen
-                ? 'bg-white text-slate-900'
-                : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                ? 'bg-slate-900 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
             }`}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M8 6h13" />
-              <path d="M8 12h13" />
-              <path d="M8 18h13" />
-              <path d="M3 6h.01" />
-              <path d="M3 12h.01" />
-              <path d="M3 18h.01" />
-            </svg>
-            <span className="text-[10.5px] font-mono font-bold">
+            <ListFilter size={16} strokeWidth={2} />
+            <span className="text-[11.5px] font-mono font-bold leading-none">
               {openComments.length}/{solvedComments.length}
             </span>
           </ConsoleTipButton>
@@ -1353,18 +2190,13 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
           <ConsoleTipButton
             tooltip={showGrid ? 'Hide Layout Grid' : 'Layout Grid'}
             onClick={() => setShowGrid((v) => !v)}
-            className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer ${
               showGrid
-                ? 'bg-rose-500 text-white'
-                : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                ? 'bg-rose-500 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
             }`}
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="3" width="7" height="7" />
-              <rect x="14" y="3" width="7" height="7" />
-              <rect x="14" y="14" width="7" height="7" />
-              <rect x="3" y="14" width="7" height="7" />
-            </svg>
+            <LayoutGrid size={17} strokeWidth={2} />
           </ConsoleTipButton>
 
           {/* Group Selected */}
@@ -1372,15 +2204,15 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
             tooltip="Group Selected"
             disabled={selectedIds.length < 2}
             onClick={handleGroupSelected}
-            className="h-8 px-2.5 rounded-full flex items-center gap-1 bg-white/10 hover:bg-violet-600 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+            className={`h-9 rounded-full flex items-center justify-center gap-1.5 shrink-0 hover:bg-violet-600 text-slate-600 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer ${
+              selectedIds.length > 0 ? 'px-3' : 'w-9'
+            }`}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="3" width="8" height="8" rx="1.5" />
-              <rect x="13" y="13" width="8" height="8" rx="1.5" />
-              <path d="M11 7h4a2 2 0 0 1 2 2v4" />
-            </svg>
+            <Group size={17} strokeWidth={2} />
             {selectedIds.length > 0 && (
-              <span className="text-[10px] font-mono">{selectedIds.length}</span>
+              <span className="text-[11px] font-mono font-bold leading-none">
+                {selectedIds.length}
+              </span>
             )}
           </ConsoleTipButton>
 
@@ -1389,13 +2221,9 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
             <ConsoleTipButton
               tooltip="Ungroup"
               onClick={handleUngroupSelected}
-              className="w-8 h-8 rounded-full flex items-center justify-center bg-violet-600/85 hover:bg-violet-600 transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 bg-violet-600 hover:bg-violet-500 text-white transition-all cursor-pointer"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="8" height="8" rx="1.5" />
-                <rect x="13" y="13" width="8" height="8" rx="1.5" />
-                <path d="M9 15l6-6" />
-              </svg>
+              <Ungroup size={17} strokeWidth={2} />
             </ConsoleTipButton>
           )}
 
@@ -1405,12 +2233,9 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
             shortcut="Ctrl+Z"
             disabled={undoCount === 0}
             onClick={handleUndo}
-            className="w-8 h-8 rounded-full flex items-center justify-center bg-white/10 hover:bg-white/20 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+            className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M9 14L4 9l5-5" />
-              <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11" />
-            </svg>
+            <Undo2 size={17} strokeWidth={2} />
           </ConsoleTipButton>
 
           {/* Reset All */}
@@ -1418,35 +2243,53 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
             <ConsoleTipButton
               tooltip={`Reset All (${totalChangesCount})`}
               onClick={handleResetAll}
-              className="w-8 h-8 rounded-full flex items-center justify-center bg-white/10 hover:bg-white/20 text-amber-300 transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 hover:bg-amber-50 text-amber-600 transition-all cursor-pointer"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                <path d="M3 3v5h5" />
-              </svg>
+              <RotateCcw size={17} strokeWidth={2} />
             </ConsoleTipButton>
           )}
 
-          <div className="w-px h-4 bg-white/15 mx-0.5" />
+          <div className="w-px h-5 bg-slate-900/10 mx-0.5" />
 
-          {/* Copy Patch Code (1-click standalone button) */}
+          {/* Copy All Tabs Patch (when inside Desktop app) */}
+          {typeof window !== 'undefined' && window.__veHostBridge && (
+            <ConsoleTipButton
+              tooltip="Copy All Open Frames Patch"
+              onClick={handleCopyAllTabsCode}
+              className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                copiedAll
+                  ? 'bg-sky-500 text-white'
+                  : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
+              }`}
+            >
+              {copiedAll ? <Check size={16} strokeWidth={2.2} /> : <Layers size={16} strokeWidth={2} />}
+            </ConsoleTipButton>
+          )}
+
+          {/* Inspect / Export Patch Modal */}
+          <ConsoleTipButton
+            tooltip="Inspect Patch JSON"
+            onClick={() => setExportOpen(true)}
+            className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 transition-all cursor-pointer"
+          >
+            <FileJson size={16} strokeWidth={2} />
+          </ConsoleTipButton>
+
+          {/* Copy Patch Code */}
           <ConsoleTipButton
             tooltip="Copy Patch Code"
             onClick={handleCopyCode}
-            className={`h-8 rounded-full px-3 flex items-center gap-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer ${
+            className={`h-9 rounded-full px-3.5 flex items-center justify-center gap-1.5 shrink-0 text-[12.5px] font-semibold transition-all cursor-pointer ${
               copied
-                ? 'bg-sky-400 text-slate-950'
-                : 'bg-white/10 hover:bg-white/20 text-white'
+                ? 'bg-sky-500 text-white'
+                : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-950'
             }`}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-            </svg>
-            <span>{copied ? 'Copied ✓' : 'Copy Patch Code'}</span>
+            {copied ? <Check size={15} strokeWidth={2.3} /> : <Copy size={15} strokeWidth={2} />}
+            <span>{copied ? 'Copied' : 'Copy Patch'}</span>
           </ConsoleTipButton>
 
-          {/* Done (Enter Standby Mode without touching the page) */}
+          {/* Done (Enter Standby Mode) */}
           <ConsoleTipButton
             tooltip="Done — Enter Standby Mode"
             onClick={() => {
@@ -1461,16 +2304,15 @@ export default function VisualEditorOverlay({ rootRef, pageLabel = '/landing2' }
               setDistanceGuides([]);
               setLockLabels([]);
             }}
-            className="h-8 rounded-full px-3 flex items-center gap-1.5 text-[11.5px] font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-colors cursor-pointer"
+            className="h-9 rounded-full px-3.5 flex items-center justify-center gap-1.5 shrink-0 text-[12.5px] font-bold bg-emerald-500 hover:bg-emerald-400 text-white transition-all cursor-pointer shadow-sm"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
+            <Check size={15} strokeWidth={2.5} />
             <span>Done</span>
           </ConsoleTipButton>
         </div>
         )}
       </div>
+      ))}
 
       {/* Export Patch Code Modal */}
       {exportOpen && (

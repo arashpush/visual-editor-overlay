@@ -1,0 +1,1478 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Visual Editor Canvas</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background-color: #f3f5f8;
+        color: #0f172a;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', sans-serif;
+        user-select: none;
+      }
+
+      /* Dotted Grid Canvas locked to world coordinates */
+      .canvas-viewport {
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        background-color: #f3f5f8;
+        background-image: radial-gradient(rgba(15, 23, 42, 0.17) 1.2px, transparent 1.2px);
+        cursor: grab;
+        transition: opacity 0.25s ease;
+      }
+      .canvas-viewport.panning {
+        cursor: grabbing;
+      }
+      .canvas-viewport.alt-mode {
+        cursor: crosshair;
+      }
+
+      /* Invisible native window drag zone across the top */
+      .window-drag-strip {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 68px;
+        -webkit-app-region: drag;
+        pointer-events: none;
+        z-index: 48;
+      }
+
+      /* White surrounding stage when zoomed inside a frame */
+      .frame-stage {
+        position: fixed;
+        inset: 0;
+        background: #ffffff;
+        display: none;
+      }
+      .frame-stage.active {
+        display: block;
+      }
+      .stage-outline {
+        position: fixed;
+        border-radius: 10px;
+        border: 1px solid rgba(15, 23, 42, 0.1);
+        box-shadow:
+          0 4px 12px rgba(15, 23, 42, 0.05),
+          0 16px 40px rgba(15, 23, 42, 0.09);
+        pointer-events: none;
+      }
+      .stage-dims {
+        position: fixed;
+        padding: 3px 10px;
+        border-radius: 9999px;
+        background: #ffffff;
+        border: 1px solid rgba(15, 23, 42, 0.1);
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+        font-size: 11px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: #475569;
+        pointer-events: none;
+      }
+      .stage-handle {
+        position: fixed;
+        background: #ffffff;
+        border: 2px solid #2563eb;
+        border-radius: 9999px;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.15);
+        z-index: 20;
+      }
+      .stage-handle-e,
+      .stage-handle-w {
+        width: 8px;
+        height: 44px;
+        cursor: ew-resize;
+      }
+      .stage-handle-s {
+        width: 44px;
+        height: 8px;
+        cursor: ns-resize;
+      }
+
+      /* Visual Group Container (20px visual padding, solid border, 28px radius) */
+      .canvas-group {
+        position: fixed;
+        border-radius: 28px;
+        background: rgba(37, 99, 235, 0.04);
+        border: 1.5px solid rgba(37, 99, 235, 0.35);
+        pointer-events: none;
+        z-index: 1;
+        transition: opacity 0.25s ease;
+      }
+      .group-header {
+        position: absolute;
+        top: -34px;
+        left: 0;
+        height: 28px;
+        padding: 0 10px;
+        border-radius: 9999px;
+        background: #ffffff;
+        box-shadow:
+          0 2px 6px rgba(15, 23, 42, 0.06),
+          0 8px 20px rgba(15, 23, 42, 0.08);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: #1d4ed8;
+        pointer-events: auto;
+        cursor: grab;
+      }
+      .group-name-input {
+        border: none;
+        background: transparent;
+        color: #1d4ed8;
+        font-size: 11.5px;
+        font-weight: 600;
+        outline: none;
+        width: 120px;
+      }
+      .group-header:active {
+        cursor: grabbing;
+      }
+      .group-close {
+        width: 16px;
+        height: 16px;
+        border-radius: 9999px;
+        border: none;
+        background: transparent;
+        color: #64748b;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .group-close:hover {
+        background: rgba(239, 68, 68, 0.12);
+        color: #dc2626;
+      }
+
+      /* Alt-Drag Marquee Box */
+      .marquee-box {
+        position: fixed;
+        border-radius: 10px;
+        background: rgba(37, 99, 235, 0.1);
+        border: 1.5px solid #2563eb;
+        pointer-events: none;
+        z-index: 60;
+        display: none;
+      }
+
+      /* Screen-space Artboards (no stroke by default, stroke only on hover) */
+      .artboard {
+        position: fixed;
+        border-radius: 18px;
+        background: #ffffff;
+        border: 1.5px solid transparent;
+        box-shadow:
+          0 2px 6px rgba(15, 23, 42, 0.04),
+          0 10px 24px rgba(15, 23, 42, 0.07),
+          0 26px 56px rgba(15, 23, 42, 0.10);
+        display: flex;
+        flex-direction: column;
+        overflow: visible;
+        z-index: 5;
+        transition: box-shadow 0.22s ease, border-color 0.2s ease, opacity 0.26s ease;
+      }
+      .artboard:hover,
+      .artboard.marquee-hit {
+        border-color: rgba(37, 99, 235, 0.55);
+        box-shadow:
+          0 4px 10px rgba(37, 99, 235, 0.08),
+          0 16px 36px rgba(15, 23, 42, 0.10),
+          0 36px 72px rgba(15, 23, 42, 0.12);
+      }
+      .artboard.zooming {
+        transition:
+          left 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+          top 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+          width 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+          height 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+          border-radius 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+        border-radius: 10px;
+        z-index: 45;
+      }
+      .artboard.zooming .artboard-header,
+      .artboard.zooming .resize-handle,
+      .artboard.zooming .artboard-hover-cta {
+        opacity: 0 !important;
+        height: 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        overflow: hidden !important;
+        pointer-events: none;
+      }
+      .artboard.zooming .artboard-body {
+        border-radius: 10px;
+      }
+      .artboard.fading {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .artboard-header {
+        min-height: 50px;
+        padding: 8px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+        background: #ffffff;
+        border-radius: 18px 18px 0 0;
+        cursor: grab;
+        flex-shrink: 0;
+        transition: opacity 0.2s ease;
+      }
+      .artboard-header:active {
+        cursor: grabbing;
+      }
+
+      .artboard-meta {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 3px;
+        min-width: 0;
+      }
+      .artboard-title-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 100%;
+      }
+      .artboard-sub-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .variant-tag {
+        font-size: 9.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        padding: 2px 6px;
+        border-radius: 9999px;
+        background: rgba(15, 23, 42, 0.06);
+        color: #475569;
+        flex-shrink: 0;
+      }
+      .variant-tag.universal {
+        background: rgba(37, 99, 235, 0.1);
+        color: #2563eb;
+      }
+      .artboard-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: #0f172a;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .artboard-dims {
+        font-size: 10px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: #64748b;
+        flex-shrink: 0;
+      }
+      .artboard-badge {
+        min-width: 17px;
+        height: 17px;
+        padding: 0 4px;
+        border-radius: 9999px;
+        background: #2563eb;
+        color: #fff;
+        font-size: 9.5px;
+        font-weight: 700;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .artboard-actions {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        flex-shrink: 0;
+      }
+      .mini-btn {
+        width: 24px;
+        height: 24px;
+        border-radius: 9999px;
+        border: none;
+        background: transparent;
+        color: #64748b;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background 0.15s, color 0.15s;
+      }
+      .mini-btn:hover {
+        background: rgba(15, 23, 42, 0.06);
+        color: #0f172a;
+      }
+
+      /* 3-Dot Clone Menu */
+      .dot-menu {
+        position: absolute;
+        top: 30px;
+        right: 0;
+        width: 196px;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.98);
+        border: 1px solid rgba(15, 23, 42, 0.09);
+        box-shadow:
+          0 4px 10px rgba(15, 23, 42, 0.06),
+          0 16px 36px rgba(15, 23, 42, 0.14);
+        padding: 5px;
+        z-index: 60;
+        display: none;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .dot-menu.open {
+        display: flex;
+      }
+      .dot-menu-item {
+        border: none;
+        background: transparent;
+        text-align: left;
+        padding: 7px 10px;
+        border-radius: 10px;
+        font-size: 12px;
+        font-weight: 500;
+        color: #1e293b;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        transition: background 0.15s;
+      }
+      .dot-menu-item:hover {
+        background: rgba(37, 99, 235, 0.08);
+        color: #2563eb;
+      }
+      .dot-menu-sub {
+        font-size: 10px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: #94a3b8;
+      }
+
+      .artboard-body {
+        flex: 1;
+        position: relative;
+        background: #ffffff;
+        border-radius: 0 0 16px 16px;
+        overflow: hidden;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .artboard-thumb {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top center;
+        display: block;
+      }
+      .artboard-placeholder {
+        font-size: 12px;
+        color: #94a3b8;
+        padding: 16px;
+        text-align: center;
+      }
+      .artboard-hover-cta {
+        position: absolute;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.14);
+        opacity: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: opacity 0.2s ease;
+      }
+      .artboard-body:hover .artboard-hover-cta {
+        opacity: 1;
+      }
+      .enter-pill {
+        height: 34px;
+        padding: 0 16px;
+        border-radius: 9999px;
+        background: #ffffff;
+        color: #0f172a;
+        font-size: 12px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        box-shadow:
+          0 2px 6px rgba(15, 23, 42, 0.08),
+          0 10px 24px rgba(15, 23, 42, 0.16);
+      }
+
+      .resize-handle {
+        position: absolute;
+        width: 12px;
+        height: 12px;
+        border-radius: 4px;
+        background: #ffffff;
+        border: 2px solid #2563eb;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
+        opacity: 0;
+        transition: opacity 0.15s, transform 0.15s;
+        z-index: 5;
+      }
+      .artboard:hover .resize-handle {
+        opacity: 1;
+      }
+      .resize-handle:hover {
+        transform: scale(1.2);
+      }
+      .rh-se {
+        right: -5px;
+        bottom: -5px;
+        cursor: nwse-resize;
+      }
+      .rh-sw {
+        left: -5px;
+        bottom: -5px;
+        cursor: nesw-resize;
+      }
+
+      /* Clean Single Borderless White Search Capsule (Canvas Mode) */
+      .top-capsule-wrap {
+        position: fixed;
+        top: 18px;
+        left: 86px;
+        right: 24px;
+        display: flex;
+        justify-content: center;
+        pointer-events: none;
+        z-index: 50;
+        transition: opacity 0.24s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .top-capsule {
+        pointer-events: auto;
+        width: 100%;
+        max-width: 540px;
+        height: 46px;
+        border-radius: 9999px;
+        background: #ffffff;
+        border: none;
+        box-shadow:
+          0 2px 4px rgba(15, 23, 42, 0.04),
+          0 8px 16px rgba(15, 23, 42, 0.06),
+          0 20px 40px rgba(15, 23, 42, 0.10),
+          0 40px 80px rgba(15, 23, 42, 0.08);
+        display: flex;
+        align-items: center;
+        padding: 0 8px 0 18px;
+        transition: max-width 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+        -webkit-app-region: no-drag;
+      }
+      .top-capsule-wrap.morphing .top-capsule {
+        max-width: 940px;
+      }
+      .url-form {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .url-input {
+        width: 100%;
+        height: 36px;
+        border: none;
+        background: transparent;
+        color: #0f172a;
+        font-size: 13px;
+        outline: none;
+      }
+      .url-input::placeholder {
+        color: #94a3b8;
+      }
+      .ghost-btn {
+        position: relative;
+        width: 32px;
+        height: 32px;
+        border-radius: 9999px;
+        border: none;
+        background: transparent;
+        color: #475569;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background 0.18s, color 0.18s, transform 0.15s;
+        -webkit-app-region: no-drag;
+      }
+      .ghost-btn:hover {
+        background: rgba(15, 23, 42, 0.06);
+        color: #0f172a;
+      }
+      .badge-dot {
+        position: absolute;
+        top: 3px;
+        right: 3px;
+        min-width: 14px;
+        height: 14px;
+        padding: 0 3px;
+        border-radius: 9999px;
+        background: #2563eb;
+        color: #fff;
+        font-size: 9px;
+        font-weight: 700;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      /* White Bottom Capsule on Canvas */
+      .bottom-capsule {
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translateX(-50%);
+        height: 46px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.96);
+        backdrop-filter: blur(22px);
+        -webkit-backdrop-filter: blur(22px);
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        box-shadow:
+          0 2px 4px rgba(15, 23, 42, 0.04),
+          0 8px 16px rgba(15, 23, 42, 0.06),
+          0 20px 40px rgba(15, 23, 42, 0.10),
+          0 40px 80px rgba(15, 23, 42, 0.08);
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 0 12px;
+        z-index: 50;
+        transition: opacity 0.2s ease;
+      }
+      .zoom-label {
+        font-size: 11px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: #475569;
+        padding: 4px 6px;
+        border-radius: 9999px;
+        cursor: pointer;
+      }
+      .zoom-label:hover {
+        background: rgba(15, 23, 42, 0.06);
+      }
+      .alt-hint {
+        font-size: 11px;
+        color: #64748b;
+        padding-left: 6px;
+        border-left: 1px solid rgba(15, 23, 42, 0.1);
+        margin-left: 4px;
+      }
+
+      /* Group Name Prompt Popover */
+      .group-modal {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.18);
+        backdrop-filter: blur(4px);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 80;
+      }
+      .group-modal.open {
+        display: flex;
+      }
+      .group-card {
+        width: 310px;
+        border-radius: 20px;
+        background: #ffffff;
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        padding: 18px;
+        box-shadow:
+          0 4px 12px rgba(15, 23, 42, 0.06),
+          0 24px 48px rgba(15, 23, 42, 0.16);
+      }
+      .group-card h3 {
+        font-size: 14px;
+        font-weight: 700;
+        margin-bottom: 10px;
+      }
+      .group-card input {
+        width: 100%;
+        height: 36px;
+        border-radius: 12px;
+        border: 1px solid rgba(15, 23, 42, 0.14);
+        padding: 0 12px;
+        font-size: 13px;
+        outline: none;
+        margin-bottom: 12px;
+      }
+      .group-card input:focus {
+        border-color: #2563eb;
+      }
+      .group-card-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+      .g-btn {
+        height: 32px;
+        padding: 0 14px;
+        border-radius: 9999px;
+        border: none;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .g-btn.cancel {
+        background: rgba(15, 23, 42, 0.06);
+        color: #475569;
+      }
+      .g-btn.save {
+        background: #2563eb;
+        color: #ffffff;
+      }
+
+      .empty-hint {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+      }
+      .empty-card {
+        pointer-events: auto;
+        background: rgba(255, 255, 255, 0.94);
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        border-radius: 24px;
+        padding: 28px 32px;
+        text-align: center;
+        max-width: 420px;
+        box-shadow:
+          0 2px 4px rgba(15, 23, 42, 0.04),
+          0 12px 28px rgba(15, 23, 42, 0.08),
+          0 32px 64px rgba(15, 23, 42, 0.08);
+      }
+      .empty-card h2 {
+        font-size: 17px;
+        font-weight: 700;
+        margin-bottom: 6px;
+      }
+      .empty-card p {
+        font-size: 13px;
+        color: #64748b;
+        line-height: 1.6;
+        margin-bottom: 16px;
+      }
+      .quick-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        justify-content: center;
+      }
+      .quick-btn {
+        border: 1px solid rgba(15, 23, 42, 0.1);
+        background: #ffffff;
+        color: #334155;
+        border-radius: 9999px;
+        padding: 6px 12px;
+        font-size: 11.5px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+      .quick-btn:hover {
+        background: #2563eb;
+        border-color: #2563eb;
+        color: #ffffff;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="viewport" class="canvas-viewport"></div>
+    <div id="marqueeBox" class="marquee-box"></div>
+    <div class="window-drag-strip"></div>
+
+    <!-- White surrounding stage + live resize handles in Frame Mode -->
+    <div id="frameStage" class="frame-stage">
+      <div id="stageOutline" class="stage-outline"></div>
+      <div id="stageDims" class="stage-dims"></div>
+      <div id="stageHandleW" class="stage-handle stage-handle-w" title="Resize Width"></div>
+      <div id="stageHandleE" class="stage-handle stage-handle-e" title="Resize Width"></div>
+      <div id="stageHandleS" class="stage-handle stage-handle-s" title="Resize Height"></div>
+    </div>
+
+    <div id="emptyHint" class="empty-hint" style="display:none;">
+      <div class="empty-card">
+        <h2>Spatial Browser Canvas</h2>
+        <p>Enter any URL or local port above to launch a frame, or pick a quick target below.</p>
+        <div class="quick-row">
+          <button class="quick-btn" data-url="http://localhost:5173/visual-editor-overlay/">localhost:5173</button>
+          <button class="quick-btn" data-url="http://localhost:3000/">localhost:3000</button>
+          <button class="quick-btn" data-url="https://example.com/">example.com</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Group Name Modal -->
+    <div id="groupModal" class="group-modal">
+      <form id="groupForm" class="group-card">
+        <h3>Name Frame Group</h3>
+        <input id="groupNameInput" type="text" placeholder="e.g. Landing Responsive" />
+        <div class="group-card-actions">
+          <button type="button" id="groupCancelBtn" class="g-btn cancel">Cancel</button>
+          <button type="submit" class="g-btn save">Create Group</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Single Borderless White Search Capsule (Canvas Mode) -->
+    <div id="canvasTopWrap" class="top-capsule-wrap">
+      <div class="top-capsule">
+        <form id="addForm" class="url-form">
+          <input
+            id="addUrlInput"
+            class="url-input"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="Enter URL or local port (e.g. 3000, https://...)"
+          />
+          <button type="submit" class="ghost-btn" title="Launch Frame">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14" />
+              <path d="M5 12h14" />
+            </svg>
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Bottom White Capsule (Canvas Mode) -->
+    <div id="canvasBottom" class="bottom-capsule">
+      <button id="cZoomOut" class="ghost-btn" title="Zoom Out Canvas">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8" />
+          <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          <line x1="8" y1="11" x2="14" y2="11" />
+        </svg>
+      </button>
+      <span id="cZoomLabel" class="zoom-label" title="Reset Canvas View">35%</span>
+      <button id="cZoomIn" class="ghost-btn" title="Zoom In Canvas">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8" />
+          <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          <line x1="11" y1="8" x2="11" y2="14" />
+          <line x1="8" y1="11" x2="14" y2="11" />
+        </svg>
+      </button>
+      <button id="cAddBtn" class="ghost-btn" title="Add Frame">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 5v14" />
+          <path d="M5 12h14" />
+        </svg>
+      </button>
+      <span class="alt-hint">Hold Alt + Drag to group</span>
+    </div>
+
+    <script>
+      const GRID_STEP = 24;
+      const GROUP_PAD = 20;
+      const snapToGrid = (v) => Math.round(v / GRID_STEP) * GRID_STEP;
+
+      const viewport = document.getElementById('viewport');
+      const marqueeBox = document.getElementById('marqueeBox');
+      const frameStage = document.getElementById('frameStage');
+      const stageOutline = document.getElementById('stageOutline');
+      const stageDims = document.getElementById('stageDims');
+      const stageHandleW = document.getElementById('stageHandleW');
+      const stageHandleE = document.getElementById('stageHandleE');
+      const stageHandleS = document.getElementById('stageHandleS');
+      const emptyHint = document.getElementById('emptyHint');
+      const canvasTopWrap = document.getElementById('canvasTopWrap');
+      const canvasBottom = document.getElementById('canvasBottom');
+      const addForm = document.getElementById('addForm');
+      const addUrlInput = document.getElementById('addUrlInput');
+      const cZoomOut = document.getElementById('cZoomOut');
+      const cZoomIn = document.getElementById('cZoomIn');
+      const cZoomLabel = document.getElementById('cZoomLabel');
+      const cAddBtn = document.getElementById('cAddBtn');
+      const groupModal = document.getElementById('groupModal');
+      const groupForm = document.getElementById('groupForm');
+      const groupNameInput = document.getElementById('groupNameInput');
+      const groupCancelBtn = document.getElementById('groupCancelBtn');
+
+      let canvasScale = 0.35;
+      let panX = 48;
+      let panY = 96;
+      let currentFrames = [];
+      let currentGroups = [];
+      let currentMode = 'canvas';
+      let currentActiveId = null;
+      let currentStageBounds = null;
+      let openMenuFrameId = null;
+      let pendingGroupFrameIds = [];
+      let isZoomAnimating = false;
+
+      function syncGridBackground() {
+        const step = Math.max(8, GRID_STEP * canvasScale);
+        viewport.style.backgroundSize = `${step}px ${step}px`;
+        viewport.style.backgroundPosition = `${panX}px ${panY}px`;
+        cZoomLabel.textContent = `${Math.round(canvasScale * 100)}%`;
+      }
+
+      syncGridBackground();
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Alt' && currentMode === 'canvas') {
+          viewport.classList.add('alt-mode');
+        }
+      });
+      window.addEventListener('keyup', (e) => {
+        if (e.key === 'Alt') {
+          viewport.classList.remove('alt-mode');
+        }
+      });
+
+      // Pan canvas OR Alt+Drag marquee selection to group frames
+      let panDrag = null;
+      let marqueeDrag = null;
+
+      viewport.addEventListener('mousedown', (e) => {
+        if (e.target !== viewport) return;
+        openMenuFrameId = null;
+
+        if (e.altKey) {
+          marqueeDrag = { startX: e.clientX, startY: e.clientY, curX: e.clientX, curY: e.clientY };
+          marqueeBox.style.display = 'block';
+          marqueeBox.style.left = `${e.clientX}px`;
+          marqueeBox.style.top = `${e.clientY}px`;
+          marqueeBox.style.width = '0px';
+          marqueeBox.style.height = '0px';
+          return;
+        }
+
+        panDrag = { startX: e.clientX, startY: e.clientY, initX: panX, initY: panY };
+        viewport.classList.add('panning');
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (marqueeDrag) {
+          marqueeDrag.curX = e.clientX;
+          marqueeDrag.curY = e.clientY;
+          const left = Math.min(marqueeDrag.startX, e.clientX);
+          const top = Math.min(marqueeDrag.startY, e.clientY);
+          const width = Math.abs(e.clientX - marqueeDrag.startX);
+          const height = Math.abs(e.clientY - marqueeDrag.startY);
+          marqueeBox.style.left = `${left}px`;
+          marqueeBox.style.top = `${top}px`;
+          marqueeBox.style.width = `${width}px`;
+          marqueeBox.style.height = `${height}px`;
+
+          currentFrames.forEach((f) => {
+            const el = artboardElements.get(f.id);
+            if (!el) return;
+            const r = el.getBoundingClientRect();
+            const hit = !(r.right < left || r.left > left + width || r.bottom < top || r.top > top + height);
+            el.classList.toggle('marquee-hit', hit);
+          });
+          return;
+        }
+
+        if (!panDrag) return;
+        panX = panDrag.initX + (e.clientX - panDrag.startX);
+        panY = panDrag.initY + (e.clientY - panDrag.startY);
+        syncGridBackground();
+        positionArtboards();
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (marqueeDrag) {
+          const left = Math.min(marqueeDrag.startX, marqueeDrag.curX);
+          const top = Math.min(marqueeDrag.startY, marqueeDrag.curY);
+          const width = Math.abs(marqueeDrag.curX - marqueeDrag.startX);
+          const height = Math.abs(marqueeDrag.curY - marqueeDrag.startY);
+          marqueeDrag = null;
+          marqueeBox.style.display = 'none';
+
+          const hitIds = [];
+          currentFrames.forEach((f) => {
+            const el = artboardElements.get(f.id);
+            if (!el) return;
+            el.classList.remove('marquee-hit');
+            const r = el.getBoundingClientRect();
+            const hit = !(r.right < left || r.left > left + width || r.bottom < top || r.top > top + height);
+            if (hit) hitIds.push(f.id);
+          });
+
+          if (hitIds.length >= 1 && (width > 12 || height > 12)) {
+            pendingGroupFrameIds = hitIds;
+            groupNameInput.value = `Group ${currentGroups.length + 1}`;
+            groupModal.classList.add('open');
+            setTimeout(() => {
+              groupNameInput.focus();
+              groupNameInput.select();
+            }, 30);
+          }
+          return;
+        }
+
+        panDrag = null;
+        viewport.classList.remove('panning');
+      });
+
+      groupCancelBtn.onclick = () => {
+        groupModal.classList.remove('open');
+        pendingGroupFrameIds = [];
+      };
+      groupForm.onsubmit = (e) => {
+        e.preventDefault();
+        if (pendingGroupFrameIds.length > 0) {
+          window.veDesktop.createCanvasGroup(groupNameInput.value.trim(), pendingGroupFrameIds);
+        }
+        groupModal.classList.remove('open');
+        pendingGroupFrameIds = [];
+      };
+
+      // Figma-style pan & zoom toward cursor
+      viewport.addEventListener(
+        'wheel',
+        (e) => {
+          if (currentMode !== 'canvas') return;
+          e.preventDefault();
+          if (e.ctrlKey || e.metaKey) {
+            const oldScale = canvasScale;
+            const nextScale = Math.min(1.5, Math.max(0.15, oldScale - e.deltaY * 0.0025));
+            const wx = (e.clientX - panX) / oldScale;
+            const wy = (e.clientY - panY) / oldScale;
+            canvasScale = nextScale;
+            panX = e.clientX - wx * nextScale;
+            panY = e.clientY - wy * nextScale;
+          } else {
+            panX -= e.deltaX;
+            panY -= e.deltaY;
+          }
+          syncGridBackground();
+          positionArtboards();
+        },
+        { passive: false }
+      );
+
+      cZoomOut.addEventListener('click', () => {
+        canvasScale = Math.max(0.15, Number((canvasScale - 0.08).toFixed(2)));
+        syncGridBackground();
+        positionArtboards();
+      });
+      cZoomIn.addEventListener('click', () => {
+        canvasScale = Math.min(1.5, Number((canvasScale + 0.08).toFixed(2)));
+        syncGridBackground();
+        positionArtboards();
+      });
+      cZoomLabel.addEventListener('click', () => {
+        canvasScale = 0.35;
+        panX = 48;
+        panY = 96;
+        syncGridBackground();
+        positionArtboards();
+      });
+      cAddBtn.addEventListener('click', () => addUrlInput.focus());
+
+      addForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const url = addUrlInput.value.trim();
+        if (!url) return;
+        addUrlInput.value = '';
+        canvasTopWrap.classList.add('morphing');
+        setTimeout(() => {
+          window.veDesktop.createFrame(url);
+          canvasTopWrap.classList.remove('morphing');
+        }, 180);
+      });
+
+      document.querySelectorAll('.quick-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          canvasTopWrap.classList.add('morphing');
+          setTimeout(() => {
+            window.veDesktop.createFrame(btn.dataset.url);
+            canvasTopWrap.classList.remove('morphing');
+          }, 180);
+        });
+      });
+
+      // Live stage resize handles in Frame Mode
+      function bindStageResize(handleEl, axis) {
+        handleEl.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          const frame = currentFrames.find((f) => f.id === currentActiveId);
+          if (!frame) return;
+          const startX = e.clientX;
+          const startY = e.clientY;
+          const initW = frame.width;
+          const initH = frame.height;
+          const onMove = (ev) => {
+            if (axis === 'e') frame.width = Math.max(320, Math.round(initW + (ev.clientX - startX) * 2));
+            if (axis === 'w') frame.width = Math.max(320, Math.round(initW - (ev.clientX - startX) * 2));
+            if (axis === 's') frame.height = Math.max(320, Math.round(initH + (ev.clientY - startY) * 2));
+            window.veDesktop.updateFrameRect(frame.id, { width: frame.width, height: frame.height });
+          };
+          const onUp = () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        });
+      }
+      bindStageResize(stageHandleW, 'w');
+      bindStageResize(stageHandleE, 'e');
+      bindStageResize(stageHandleS, 's');
+
+      function updateStageOverlay() {
+        if (currentMode !== 'frame' || !currentStageBounds) {
+          frameStage.classList.remove('active');
+          return;
+        }
+        frameStage.classList.add('active');
+        const { x, y, width, height } = currentStageBounds;
+        stageOutline.style.left = `${x - 1}px`;
+        stageOutline.style.top = `${y - 1}px`;
+        stageOutline.style.width = `${width + 2}px`;
+        stageOutline.style.height = `${height + 2}px`;
+
+        stageDims.textContent = `${width} × ${height}`;
+        stageDims.style.left = `${x}px`;
+        stageDims.style.top = `${Math.max(8, y - 28)}px`;
+
+        stageHandleW.style.left = `${Math.max(4, x - 12)}px`;
+        stageHandleW.style.top = `${y + height / 2 - 22}px`;
+        stageHandleE.style.left = `${Math.min(window.innerWidth - 12, x + width + 4)}px`;
+        stageHandleE.style.top = `${y + height / 2 - 22}px`;
+        stageHandleS.style.left = `${x + width / 2 - 22}px`;
+        stageHandleS.style.top = `${Math.min(window.innerHeight - 12, y + height + 4)}px`;
+      }
+
+      const artboardElements = new Map();
+      const groupElements = new Map();
+
+      function positionArtboards() {
+        currentFrames.forEach((f) => {
+          const el = artboardElements.get(f.id);
+          if (!el || el.classList.contains('zooming')) return;
+          el.style.left = `${Math.round(panX + f.x * canvasScale)}px`;
+          el.style.top = `${Math.round(panY + f.y * canvasScale)}px`;
+          el.style.width = `${Math.max(120, Math.round(f.width * canvasScale))}px`;
+          el.style.height = `${Math.max(120, Math.round(f.height * canvasScale))}px`;
+        });
+
+        currentGroups.forEach((g) => {
+          const gEl = groupElements.get(g.id);
+          if (!gEl) return;
+          const members = currentFrames.filter((f) => g.frameIds.includes(f.id));
+          if (members.length === 0) {
+            gEl.style.display = 'none';
+            return;
+          }
+          gEl.style.display = 'block';
+          let minL = Infinity;
+          let minT = Infinity;
+          let maxR = -Infinity;
+          let maxB = -Infinity;
+          members.forEach((f) => {
+            const l = panX + f.x * canvasScale;
+            const t = panY + f.y * canvasScale;
+            const w = Math.max(120, f.width * canvasScale);
+            const h = Math.max(120, f.height * canvasScale);
+            minL = Math.min(minL, l);
+            minT = Math.min(minT, t);
+            maxR = Math.max(maxR, l + w);
+            maxB = Math.max(maxB, t + h);
+          });
+          gEl.style.left = `${Math.round(minL - GROUP_PAD)}px`;
+          gEl.style.top = `${Math.round(minT - GROUP_PAD)}px`;
+          gEl.style.width = `${Math.round(maxR - minL + GROUP_PAD * 2)}px`;
+          gEl.style.height = `${Math.round(maxB - minT + GROUP_PAD * 2)}px`;
+        });
+      }
+
+      function renderFrames(frames, groups) {
+        currentFrames = frames;
+        currentGroups = groups || [];
+        emptyHint.style.display = currentMode === 'canvas' && frames.length === 0 ? 'flex' : 'none';
+        viewport.innerHTML = '';
+        artboardElements.clear();
+        groupElements.clear();
+
+        // Render Group Containers (with 20px auto padding)
+        currentGroups.forEach((g) => {
+          const gEl = document.createElement('div');
+          gEl.className = 'canvas-group';
+
+          const header = document.createElement('div');
+          header.className = 'group-header';
+          const label = document.createElement('span');
+          label.textContent = g.name;
+          label.title = 'Double-click to rename';
+          label.ondblclick = (ev) => {
+            ev.stopPropagation();
+            const inp = document.createElement('input');
+            inp.className = 'group-name-input';
+            inp.value = g.name;
+            label.replaceWith(inp);
+            inp.focus();
+            inp.select();
+            const commit = () => {
+              const val = inp.value.trim() || g.name;
+              g.name = val;
+              label.textContent = val;
+              inp.replaceWith(label);
+              window.veDesktop.renameCanvasGroup(g.id, val);
+            };
+            inp.onkeydown = (ke) => {
+              if (ke.key === 'Enter') {
+                ke.preventDefault();
+                commit();
+              } else if (ke.key === 'Escape') {
+                inp.replaceWith(label);
+              }
+            };
+            inp.onblur = commit;
+          };
+
+          const closeBtn = document.createElement('button');
+          closeBtn.className = 'group-close';
+          closeBtn.innerHTML = '×';
+          closeBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            window.veDesktop.deleteCanvasGroup(g.id);
+          };
+
+          header.appendChild(label);
+          header.appendChild(closeBtn);
+
+          header.addEventListener('mousedown', (e) => {
+            if (e.target === closeBtn) return;
+            e.stopPropagation();
+            const startX = e.clientX;
+            const startY = e.clientY;
+            let lastDx = 0;
+            let lastDy = 0;
+            const onMove = (ev) => {
+              const dx = snapToGrid((ev.clientX - startX) / canvasScale);
+              const dy = snapToGrid((ev.clientY - startY) / canvasScale);
+              const stepX = dx - lastDx;
+              const stepY = dy - lastDy;
+              if (stepX !== 0 || stepY !== 0) {
+                lastDx = dx;
+                lastDy = dy;
+                currentFrames.forEach((f) => {
+                  if (g.frameIds.includes(f.id)) {
+                    f.x += stepX;
+                    f.y += stepY;
+                  }
+                });
+                positionArtboards();
+              }
+            };
+            const onUp = () => {
+              window.removeEventListener('mousemove', onMove);
+              window.removeEventListener('mouseup', onUp);
+              if (lastDx !== 0 || lastDy !== 0) {
+                window.veDesktop.moveCanvasGroup(g.id, lastDx, lastDy);
+              }
+            };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+          });
+
+          gEl.appendChild(header);
+          viewport.appendChild(gEl);
+          groupElements.set(g.id, gEl);
+        });
+
+        frames.forEach((f) => {
+          const card = document.createElement('div');
+          card.className = 'artboard';
+          artboardElements.set(f.id, card);
+
+          const header = document.createElement('div');
+          header.className = 'artboard-header';
+
+          const meta = document.createElement('div');
+          meta.className = 'artboard-meta';
+
+          const titleRow = document.createElement('div');
+          titleRow.className = 'artboard-title-row';
+          const title = document.createElement('span');
+          title.className = 'artboard-title';
+          title.textContent = f.title || f.url;
+          titleRow.appendChild(title);
+          if (f.badgeCount > 0) {
+            const badge = document.createElement('span');
+            badge.className = 'artboard-badge';
+            badge.textContent = f.badgeCount;
+            titleRow.appendChild(badge);
+          }
+
+          const subRow = document.createElement('div');
+          subRow.className = 'artboard-sub-row';
+          const vTag = document.createElement('span');
+          vTag.className = `variant-tag${f.variant === 'universal' ? ' universal' : ''}`;
+          vTag.textContent = f.variant;
+          const dims = document.createElement('span');
+          dims.className = 'artboard-dims';
+          dims.textContent = `${f.width}×${f.height}`;
+          subRow.appendChild(vTag);
+          subRow.appendChild(dims);
+
+          meta.appendChild(titleRow);
+          meta.appendChild(subRow);
+
+          const actions = document.createElement('div');
+          actions.className = 'artboard-actions';
+
+          const menuBtn = document.createElement('button');
+          menuBtn.className = 'mini-btn';
+          menuBtn.title = 'Clone as Device Size';
+          menuBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>`;
+
+          const menu = document.createElement('div');
+          menu.className = `dot-menu${openMenuFrameId === f.id ? ' open' : ''}`;
+          [
+            { label: 'Clone as Mobile', sub: '390×844', preset: 'mobile' },
+            { label: 'Clone as Tablet', sub: '768×1024', preset: 'tablet' },
+            { label: 'Clone as Desktop', sub: '1280×800', preset: 'desktop' },
+            { label: 'Duplicate Frame', sub: 'Same size', preset: 'duplicate' },
+          ].forEach((opt) => {
+            const item = document.createElement('button');
+            item.className = 'dot-menu-item';
+            item.innerHTML = `<span>${opt.label}</span><span class="dot-menu-sub">${opt.sub}</span>`;
+            item.onclick = (ev) => {
+              ev.stopPropagation();
+              openMenuFrameId = null;
+              menu.classList.remove('open');
+              window.veDesktop.cloneFrame(f.id, opt.preset);
+            };
+            menu.appendChild(item);
+          });
+
+          menuBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            openMenuFrameId = openMenuFrameId === f.id ? null : f.id;
+            menu.classList.toggle('open', openMenuFrameId === f.id);
+          };
+
+          const closeBtn = document.createElement('button');
+          closeBtn.className = 'mini-btn';
+          closeBtn.innerHTML = '×';
+          closeBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            window.veDesktop.closeFrame(f.id);
+          };
+
+          actions.appendChild(menuBtn);
+          actions.appendChild(closeBtn);
+          actions.appendChild(menu);
+
+          header.appendChild(meta);
+          header.appendChild(actions);
+
+          header.addEventListener('mousedown', (e) => {
+            if (e.target.closest('button') || e.target.closest('.dot-menu')) return;
+            e.stopPropagation();
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const initX = f.x;
+            const initY = f.y;
+            const onMove = (ev) => {
+              f.x = snapToGrid(initX + (ev.clientX - startX) / canvasScale);
+              f.y = snapToGrid(initY + (ev.clientY - startY) / canvasScale);
+              positionArtboards();
+            };
+            const onUp = () => {
+              window.removeEventListener('mousemove', onMove);
+              window.removeEventListener('mouseup', onUp);
+              window.veDesktop.updateFrameRect(f.id, { x: f.x, y: f.y });
+            };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+          });
+
+          const body = document.createElement('div');
+          body.className = 'artboard-body';
+          if (f.thumbnail) {
+            const img = document.createElement('img');
+            img.className = 'artboard-thumb';
+            img.src = f.thumbnail;
+            body.appendChild(img);
+          } else {
+            const ph = document.createElement('div');
+            ph.className = 'artboard-placeholder';
+            ph.textContent = f.isLoading ? 'Loading responsive view...' : f.url;
+            body.appendChild(ph);
+          }
+
+          const cta = document.createElement('div');
+          cta.className = 'artboard-hover-cta';
+          cta.innerHTML = `<span class="enter-pill"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg><span>Zoom Into Frame</span></span>`;
+          body.appendChild(cta);
+
+          body.addEventListener('click', () => {
+            if (isZoomAnimating) return;
+            isZoomAnimating = true;
+
+            const winW = window.innerWidth;
+            const winH = window.innerHeight;
+            const maxW = Math.max(320, winW - 48);
+            const maxH = Math.max(320, winH - 144);
+            const fw = Math.min(maxW, Math.max(320, f.width));
+            const fh = Math.min(maxH, Math.max(320, f.height));
+            const fx = Math.round((winW - fw) / 2);
+            const fy = Math.round(124 + (maxH - fh) / 2);
+
+            // Fade out other frames and morph top capsule smoothly
+            artboardElements.forEach((otherEl, otherId) => {
+              if (otherId !== f.id) otherEl.classList.add('fading');
+            });
+            groupElements.forEach((gEl) => {
+              gEl.style.opacity = '0';
+            });
+            canvasTopWrap.classList.add('morphing');
+            canvasBottom.style.opacity = '0';
+
+            // Smoothly morph the clicked frame directly to the exact stage bounds
+            requestAnimationFrame(() => {
+              card.classList.add('zooming');
+              card.style.left = `${fx}px`;
+              card.style.top = `${fy}px`;
+              card.style.width = `${fw}px`;
+              card.style.height = `${fh}px`;
+            });
+
+            setTimeout(() => {
+              window.veDesktop.enterFrame(f.id);
+              setTimeout(() => {
+                isZoomAnimating = false;
+                card.classList.remove('zooming');
+                canvasTopWrap.classList.remove('morphing');
+                canvasBottom.style.opacity = '1';
+              }, 80);
+            }, 320);
+          });
+
+          ['se', 'sw'].forEach((corner) => {
+            const rh = document.createElement('div');
+            rh.className = `resize-handle rh-${corner}`;
+            rh.addEventListener('mousedown', (e) => {
+              e.stopPropagation();
+              const startX = e.clientX;
+              const startY = e.clientY;
+              const initW = f.width;
+              const initH = f.height;
+              const initX = f.x;
+              const onMove = (ev) => {
+                const dx = (ev.clientX - startX) / canvasScale;
+                const dy = (ev.clientY - startY) / canvasScale;
+                f.width = Math.max(360, snapToGrid(corner === 'se' ? initW + dx : initW - dx));
+                f.height = Math.max(360, snapToGrid(initH + dy));
+                if (corner === 'sw') {
+                  f.x = snapToGrid(initX + (initW - f.width));
+                }
+                dims.textContent = `${f.width}×${f.height}`;
+                positionArtboards();
+              };
+              const onUp = () => {
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+                window.veDesktop.updateFrameRect(f.id, {
+                  x: f.x,
+                  width: f.width,
+                  height: f.height,
+                });
+              };
+              window.addEventListener('mousemove', onMove);
+              window.addEventListener('mouseup', onUp);
+            });
+            card.appendChild(rh);
+          });
+
+          card.appendChild(header);
+          card.appendChild(body);
+          viewport.appendChild(card);
+        });
+
+        positionArtboards();
+      }
+
+      window.veDesktop.onState(({ mode, frames, canvasGroups, activeFrameId, lastExitedFrameId, activeStageBounds }) => {
+        currentMode = mode || 'canvas';
+        currentActiveId = activeFrameId;
+        currentStageBounds = activeStageBounds;
+
+        const isCanvas = currentMode === 'canvas';
+        viewport.style.display = isCanvas ? 'block' : 'none';
+        canvasTopWrap.style.display = isCanvas ? 'flex' : 'none';
+        canvasBottom.style.display = isCanvas ? 'flex' : 'none';
+
+        updateStageOverlay();
+
+        if (Array.isArray(frames)) {
+          renderFrames(frames, canvasGroups);
+
+          // Smooth zoom-out animation when returning from a frame to canvas
+          if (isCanvas && lastExitedFrameId) {
+            const exitedCard = artboardElements.get(lastExitedFrameId);
+            const f = frames.find((item) => item.id === lastExitedFrameId);
+            if (exitedCard && f) {
+              const winW = window.innerWidth;
+              const winH = window.innerHeight;
+              const maxW = Math.max(320, winW - 48);
+              const maxH = Math.max(320, winH - 144);
+              const fw = Math.min(maxW, Math.max(320, f.width));
+              const fh = Math.min(maxH, Math.max(320, f.height));
+              const fx = Math.round((winW - fw) / 2);
+              const fy = Math.round(124 + (maxH - fh) / 2);
+
+              exitedCard.style.left = `${fx}px`;
+              exitedCard.style.top = `${fy}px`;
+              exitedCard.style.width = `${fw}px`;
+              exitedCard.style.height = `${fh}px`;
+              exitedCard.classList.add('zooming');
+
+              requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                  exitedCard.style.left = `${Math.round(panX + f.x * canvasScale)}px`;
+                  exitedCard.style.top = `${Math.round(panY + f.y * canvasScale)}px`;
+                  exitedCard.style.width = `${Math.max(120, Math.round(f.width * canvasScale))}px`;
+                  exitedCard.style.height = `${Math.max(120, Math.round(f.height * canvasScale))}px`;
+                  setTimeout(() => exitedCard.classList.remove('zooming'), 340);
+                });
+              });
+            }
+          }
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -95,11 +95,13 @@ const FLOW_STEPS = [
 ];
 
 const SHORTCUTS = [
-  { key: 'C', desc: 'Toggle Comment Mode (works in EN & FA keyboard layouts)' },
-  { key: 'CTRL / CMD + Z', desc: 'Undo last move, text edit, group, or comment action' },
+  { key: 'C', desc: 'Toggle Comment Mode' },
+  { key: 'CTRL / CMD + Z', desc: 'Undo last move, rotate, resize, text edit, group, or comment action' },
+  { key: 'ARROW KEYS', desc: 'Nudge selected elements by 1px (hold Shift for 10px)' },
+  { key: 'SHIFT + DRAG HANDLE', desc: 'Snap rotation to 15° increments or lock aspect ratio while resizing' },
   { key: 'DOUBLE-CLICK', desc: 'Inline edit any text directly on the page' },
-  { key: 'SHIFT / CMD + CLICK', desc: 'Multi-select elements for grouping or moving together' },
-  { key: 'ESC', desc: 'Close active comment popover or exit Comment Mode' },
+  { key: 'SHIFT / CMD + CLICK', desc: 'Multi-select elements for grouping, moving, or rotating together' },
+  { key: 'ESC', desc: 'Close active comment popover, exit Comment Mode, or clear selection' },
 ];
 
 function IdeCodeWindow({ filename, lang, lines, copyId, copiedId, onCopy }) {
@@ -553,7 +555,7 @@ export default function VisualEditorDocsPage() {
                     <div className="s3-json-slide rounded-2xl bg-[#0d1117] border border-slate-800 shadow-2xl overflow-hidden">
                       <div className="flex items-center justify-between px-4 py-2.5 bg-[#161b22] border-b border-slate-800">
                         <span className="mono-upper text-[10.5px] text-slate-300">
-                          AMLAKBAZ_VISUAL_PATCH_V1.JSON
+                          VISUAL_EDITOR_PATCH_V1.JSON
                         </span>
                         <span className="s3-copied-pill mono-upper rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 px-2.5 py-0.5 text-[10px]">
                           COPIED TO CLIPBOARD ✓
@@ -564,8 +566,8 @@ export default function VisualEditorDocsPage() {
                         className="p-4 text-[11.5px] leading-[1.7] overflow-x-auto text-slate-200"
                       >
                         <span className="text-slate-500">{'{\n'}</span>
-                        {'  '}<span className="text-sky-300">"type"</span>: <span className="text-emerald-300">"AMLAKBAZ_VISUAL_PATCH_V1"</span>,{'\n'}
-                        {'  '}<span className="text-sky-300">"page"</span>: <span className="text-emerald-300">"/landing2"</span>,{'\n'}
+                        {'  '}<span className="text-sky-300">"type"</span>: <span className="text-emerald-300">"VISUAL_EDITOR_PATCH_V1"</span>,{'\n'}
+                        {'  '}<span className="text-sky-300">"page"</span>: <span className="text-emerald-300">"/my-page"</span>,{'\n'}
                         {'  '}<span className="text-sky-300">"changes"</span>: [{'\n'}
                         {'    '}{'{ '}<span className="text-sky-300">"selector"</span>: <span className="text-emerald-300">"section.hero &gt; h2"</span>, <span className="text-sky-300">"offset"</span>: {'{ '}<span className="text-sky-300">"dx"</span>: <span className="text-amber-300">28</span>, <span className="text-sky-300">"dy"</span>: <span className="text-amber-300">-10</span>{' } }'},{'\n'}
                         {'  '}],{'\n'}
