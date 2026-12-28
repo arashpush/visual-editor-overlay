@@ -1674,79 +1674,62 @@ export default function BrowserCanvasApp() {
                   return (
                     <div
                       key={item.id}
-                      className={`group visuai-card-add rounded-2xl border shadow-[0_4px_16px_rgba(15,23,42,0.05)] hover:shadow-[0_14px_32px_rgba(15,23,42,0.12)] hover:-translate-y-1 transition-all duration-200 flex flex-col overflow-hidden ${
+                      onClick={() => enterStageWithMotion(item.id)}
+                      className={`group relative visuai-card-add rounded-2xl border p-4 shadow-[0_4px_16px_rgba(15,23,42,0.05)] hover:shadow-[0_14px_32px_rgba(15,23,42,0.12)] hover:-translate-y-0.5 transition-all duration-200 flex flex-col gap-3 cursor-pointer ${
                         isDark ? 'bg-slate-900 border-white/10' : 'bg-white border-slate-900/10'
                       } ${
                         isDeleting ? 'opacity-0 scale-90 pointer-events-none' : isEntering ? 'scale-105 opacity-0' : ''
                       }`}
                     >
-                      <div
-                        onClick={() => enterStageWithMotion(item.id)}
-                        className={`relative w-full aspect-[16/10] border-b overflow-hidden cursor-pointer ${
-                          isDark ? 'bg-slate-800 border-white/5' : 'bg-slate-50 border-slate-900/5'
-                        }`}
-                      >
-                        <iframe
-                          src={item.url === BUILT_IN_DEMO_URL ? undefined : getIframeSrc(item.url)}
-                          srcDoc={item.url === BUILT_IN_DEMO_URL ? BUILT_IN_DEMO_HTML : undefined}
-                          title={item.title}
-                          style={{
-                            width: 1280,
-                            height: 800,
-                            transform: 'scale(0.3)',
-                            transformOrigin: 'top left',
-                          }}
-                          className="border-0 pointer-events-none bg-white"
-                        />
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="text-left min-w-0 flex-1">
+                          <div className="text-[13.5px] font-bold truncate group-hover:text-blue-500 transition-colors">
+                            {item.title}
+                          </div>
+                          <div className="text-[11.5px] text-slate-400 truncate mt-0.5">{item.url}</div>
+                        </div>
+
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleDeleteLink(item.id);
                           }}
-                          className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-white/95 border border-slate-900/10 text-slate-500 hover:text-rose-600 shadow-sm opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer"
+                          className={`w-7 h-7 rounded-full border shadow-sm opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer shrink-0 ${
+                            isDark
+                              ? 'bg-slate-800 border-white/10 text-slate-400 hover:text-rose-400'
+                              : 'bg-white border-slate-900/10 text-slate-500 hover:text-rose-600'
+                          }`}
                           title="Remove link"
                         >
                           <X size={13} />
                         </button>
                       </div>
 
-                      <div className="p-3.5 flex flex-col gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => enterStageWithMotion(item.id)}
-                          className="text-left min-w-0 cursor-pointer"
-                        >
-                          <div className="text-[13px] font-bold truncate hover:text-blue-500 transition-colors">
-                            {item.title}
-                          </div>
-                          <div className="text-[11px] text-slate-400 truncate">{item.url}</div>
-                        </button>
-
-                        <div
-                          className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 ${
-                            isDark
-                              ? 'bg-white/5 border-white/10'
-                              : 'bg-slate-50 border-slate-900/[0.06]'
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 ${
+                          isDark
+                            ? 'bg-white/5 border-white/10'
+                            : 'bg-slate-50 border-slate-900/[0.06]'
+                        }`}
+                      >
+                        <StickyNote size={12} className="text-slate-400 shrink-0" />
+                        <input
+                          type="text"
+                          value={item.note || ''}
+                          onChange={(e) => {
+                            const note = e.target.value;
+                            setLinks((prev) =>
+                              prev.map((l) => (l.id === item.id ? { ...l, note } : l))
+                            );
+                          }}
+                          placeholder="Add a note..."
+                          dir="auto"
+                          className={`w-full bg-transparent text-[11.5px] outline-none ${
+                            isDark ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-700 placeholder:text-slate-400'
                           }`}
-                        >
-                          <StickyNote size={12} className="text-slate-400 shrink-0" />
-                          <input
-                            type="text"
-                            value={item.note || ''}
-                            onChange={(e) => {
-                              const note = e.target.value;
-                              setLinks((prev) =>
-                                prev.map((l) => (l.id === item.id ? { ...l, note } : l))
-                              );
-                            }}
-                            placeholder="Add a note..."
-                            dir="auto"
-                            className={`w-full bg-transparent text-[11.5px] outline-none ${
-                              isDark ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-700 placeholder:text-slate-400'
-                            }`}
-                          />
-                        </div>
+                        />
                       </div>
                     </div>
                   );
