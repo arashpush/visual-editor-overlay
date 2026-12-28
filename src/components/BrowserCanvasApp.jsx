@@ -38,9 +38,56 @@ const SCREEN_DEFS = [
   { variant: 'mobile', label: 'Mobile', width: 390, height: 700, icon: Smartphone },
 ];
 
+const BUILT_IN_DEMO_URL = 'https://visuai.demo/landing';
+
+const BUILT_IN_DEMO_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>VISUAI Interactive Demo</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; color: #0f172a; background: #ffffff; line-height: 1.5; }
+  .nav { display: flex; align-items: center; justify-content: space-between; padding: 20px 32px; border-bottom: 1px solid #e2e8f0; gap: 16px; }
+  .logo { font-weight: 800; font-size: 16px; letter-spacing: 0.04em; }
+  .nav-links { display: flex; gap: 20px; font-size: 14px; color: #475569; }
+  .btn { background: #2563eb; color: #ffffff; border: 0; padding: 10px 18px; border-radius: 999px; font-weight: 600; font-size: 13px; cursor: pointer; }
+  .hero { max-width: 960px; margin: 0 auto; padding: 64px 32px 48px; text-align: center; }
+  .badge { display: inline-block; padding: 5px 12px; border-radius: 999px; background: #eff6ff; color: #93c5fd; font-size: 12px; font-weight: 600; margin-bottom: 16px; }
+  h1 { font-size: 42px; line-height: 1.15; font-weight: 800; margin-bottom: 16px; color: #0f172a; }
+  .subtitle { font-size: 17px; color: #475569; max-width: 600px; margin: 0 auto 28px; }
+  .grid { max-width: 960px; margin: 0 auto; padding: 0 32px 64px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+  .card { border: 1px solid #e2e8f0; border-radius: 16px; padding: 22px; background: #f8fafc; }
+  .card h3 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
+  .card p { font-size: 13.5px; color: #64748b; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } h1 { font-size: 30px; } }
+</style>
+</head>
+<body>
+  <header class="nav">
+    <div class="logo">ACME STUDIO</div>
+    <nav class="nav-links"><span>Product</span><span>Pricing</span><span>Docs</span></nav>
+    <button class="btn">Get Started</button>
+  </header>
+  <section class="hero">
+    <span class="badge">Live Visual Sandbox</span>
+    <h1>Design, inspect, and ship UI faster.</h1>
+    <p class="subtitle">Double-click any heading or paragraph in Edit Mode to change text, drag elements to adjust spacing, or pin comments per viewport.</p>
+    <button class="btn">Launch Workspace</button>
+  </section>
+  <section class="grid">
+    <div class="card"><h3>Spatial Viewports</h3><p>Compare Wide, Desktop, Tablet, and Mobile side-by-side in real 1:1 scale.</p></div>
+    <div class="card"><h3>Live DOM Editing</h3><p>Move, resize, rotate, and edit copy directly inside the rendered page.</p></div>
+    <div class="card"><h3>WCAG & CSS Grid</h3><p>Inspect real CSS Grid tracks, measure Alt-hover redlines, and audit contrast.</p></div>
+  </section>
+</body>
+</html>`;
+
 function normalizeUrl(raw) {
   const trimmed = (raw || '').trim();
   if (!trimmed) return null;
+  if (/^demo$/i.test(trimmed)) return BUILT_IN_DEMO_URL;
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (/^\d{2,5}(\/.*)?$/.test(trimmed)) return `http://localhost:${trimmed}`;
   if (/^:\d{2,5}(\/.*)?$/.test(trimmed)) return `http://localhost${trimmed}`;
@@ -276,11 +323,16 @@ export default function BrowserCanvasApp() {
     }
   };
 
-  // In static production (e.g. GitHub Pages), fetch cross-origin HTML via CORS proxy into srcDoc so Edit/Comment/Grid/Audit have full same-origin DOM access
   useEffect(() => {
-    if (import.meta.env.DEV || !activeLink) return;
+    if (!activeLink) return;
     const targetUrl = activeLink.loadedUrl || activeLink.url;
-    if (!targetUrl || srcDocCacheRef.current[targetUrl]) return;
+    if (!targetUrl) return;
+    if (targetUrl.startsWith(BUILT_IN_DEMO_URL)) {
+      srcDocCacheRef.current[targetUrl] = BUILT_IN_DEMO_HTML;
+      setSrcDocMap((prev) => ({ ...prev, [targetUrl]: BUILT_IN_DEMO_HTML }));
+      return;
+    }
+    if (import.meta.env.DEV || srcDocCacheRef.current[targetUrl]) return;
     try {
       const parsed = new URL(targetUrl);
       if (parsed.origin === window.location.origin || /^(localhost|127\.0\.0\.1)$/i.test(parsed.hostname)) {
@@ -292,7 +344,15 @@ export default function BrowserCanvasApp() {
 
     let cancelled = false;
     const fetchHtml = async () => {
+      const customProxy = (() => {
+        try {
+          return localStorage.getItem('visuai_custom_proxy') || '';
+        } catch {
+          return '';
+        }
+      })();
       const endpoints = [
+        ...(customProxy ? [`${customProxy}${encodeURIComponent(targetUrl)}`] : []),
         `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
         `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
       ];
@@ -1129,6 +1189,15 @@ export default function BrowserCanvasApp() {
                     </TipBtn>
                   </form>
                   <TipBtn
+                    tooltip="Try Interactive Demo"
+                    onClick={() => handleCreateLink(BUILT_IN_DEMO_URL)}
+                    className={`h-8 px-2.5 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                      isDark ? 'bg-blue-500/20 text-blue-300 hover:bg-blue-500/30' : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
+                    }`}
+                  >
+                    Demo
+                  </TipBtn>
+                  <TipBtn
                     tooltip={isDark ? 'Light Theme' : 'Dark Theme'}
                     onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                     className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
@@ -1458,7 +1527,12 @@ export default function BrowserCanvasApp() {
                       <div className="relative w-full h-full overflow-hidden rounded-[8px]">
                         {(() => {
                           const targetUrl = activeLink.loadedUrl || activeLink.url;
-                          const prodSrcDoc = !import.meta.env.DEV ? srcDocMap[targetUrl] : undefined;
+                          const prodSrcDoc =
+                            targetUrl === BUILT_IN_DEMO_URL
+                              ? BUILT_IN_DEMO_HTML
+                              : !import.meta.env.DEV
+                                ? srcDocMap[targetUrl]
+                                : undefined;
                           return (
                             <iframe
                               ref={(el) => {
@@ -1529,6 +1603,22 @@ export default function BrowserCanvasApp() {
             </div>
           </div>
 
+          {/* Cross-origin notice when running on static GitHub Pages without proxy */}
+          {!hasSameOriginDom && (isEditActive || editorUi.showGrid) && (
+            <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[9998] px-4 py-2 rounded-full bg-slate-900/90 text-white text-[11.5px] shadow-xl flex items-center gap-3 backdrop-blur-md">
+              <span>
+                External site DOM is restricted on static hosting. Run <code className="px-1.5 py-0.5 rounded bg-white/15">npm run dev</code> locally for live editing, or test with the interactive demo.
+              </span>
+              <button
+                type="button"
+                onClick={() => navigateActiveLinkTo(BUILT_IN_DEMO_URL)}
+                className="px-2.5 py-1 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+              >
+                Open Demo
+              </button>
+            </div>
+          )}
+
           {/* Overlay ONLY attached to the focused screen */}
           {iframeRoot && (
             <VisualEditorOverlay
@@ -1597,7 +1687,8 @@ export default function BrowserCanvasApp() {
                         }`}
                       >
                         <iframe
-                          src={getIframeSrc(item.url)}
+                          src={item.url === BUILT_IN_DEMO_URL ? undefined : getIframeSrc(item.url)}
+                          srcDoc={item.url === BUILT_IN_DEMO_URL ? BUILT_IN_DEMO_HTML : undefined}
                           title={item.title}
                           style={{
                             width: 1280,

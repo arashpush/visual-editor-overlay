@@ -2165,7 +2165,11 @@ export default function VisualEditorOverlay({
               </div>
             )}
 
-            {auditIssues.length === 0 ? (
+            {rootEl?.dataset?.veStageOverlay === 'true' ? (
+              <div className="py-4 px-2 text-center text-[11.5px] text-amber-700 bg-amber-50 rounded-xl border border-amber-200 leading-relaxed">
+                Cross-origin DOM is restricted by the browser on static hosting. Run locally (<code className="px-1 bg-white rounded">npm run dev</code>) or open the built-in <strong>demo</strong> page for live A11y scanning.
+              </div>
+            ) : auditIssues.length === 0 ? (
               <div className="py-5 text-center text-[12px] text-emerald-600 font-medium">
                 All scanned elements pass WCAG AA contrast, alt text, and tap target checks.
               </div>
