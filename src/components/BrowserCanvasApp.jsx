@@ -23,11 +23,11 @@ import {
   Palette,
   Settings,
   Send,
-  ChevronLeft,
-  ChevronRight,
   Loader2,
   Search,
   StickyNote,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import VisualEditorOverlay from './VisualEditorOverlay';
 
@@ -88,6 +88,15 @@ export default function BrowserCanvasApp() {
     }
   })();
 
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem('visuai_theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  const isDark = theme === 'dark';
+
   const [links, setLinks] = useState(() =>
     Array.isArray(initialLibrary?.links) ? initialLibrary.links : []
   );
@@ -100,7 +109,7 @@ export default function BrowserCanvasApp() {
   const [frameUrlInput, setFrameUrlInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Stage multi-screen state (1:1 real size, fixed 4 toggleable viewports: wide, desktop, tablet, mobile)
+  // Stage multi-screen state (1:1 real size, fixed 4 viewports: wide, desktop, tablet, mobile)
   const [visibleScreens, setVisibleScreens] = useState(['desktop']);
   const [focusedVariant, setFocusedVariant] = useState('desktop');
   const [screenSizes, setScreenSizes] = useState({
@@ -110,7 +119,9 @@ export default function BrowserCanvasApp() {
     mobile: { width: 390, height: 700 },
   });
   const [editingSize, setEditingSize] = useState(null); // { variant, w, h } | null
-  const [resizingVariant, setResizingVariant] = useState(null);
+  const [resizingState, setResizingState] = useState(null); // { variant, axis } | null
+  const [stagePan, setStagePan] = useState({ x: 0, y: 0 });
+  const [isPanningStage, setIsPanningStage] = useState(false);
 
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
   const [urlHistory, setUrlHistory] = useState(() => {
@@ -141,7 +152,8 @@ export default function BrowserCanvasApp() {
     }
   });
 
-  const iframeRef = useRef(null);
+  const iframeRefs = useRef({});
+  const stageScrollRef = useRef(null);
   const stageBoxRefs = useRef({});
   const stageOverlayRef = useRef(null);
   const overlayRootRef = useRef(null);
@@ -156,6 +168,14 @@ export default function BrowserCanvasApp() {
   const isCenteredEmpty = links.length === 0 && !activeLink && !isAnyEntering;
   const isEditActive = Boolean(editorUi.editMode);
   const isCommentActive = Boolean(editorUi.commentMode);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('visuai_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
 
   useEffect(() => {
     try {
@@ -187,6 +207,35 @@ export default function BrowserCanvasApp() {
       .then((d) => setAgyEnvDetected(d))
       .catch(() => setAgyEnvDetected(null));
   }, [agySettingsOpen]);
+
+  const bindFocusedIframeRoot = (variant) => {
+    const el = iframeRefs.current[variant];
+    if (!el) return;
+    try {
+      const doc = el.contentDocument;
+      if (doc?.body && doc.readyState !== 'loading') {
+        overlayRootRef.current = doc.body;
+        setIframeRoot(doc.body);
+        setHasSameOriginDom(true);
+        setIsIframeLoading(false);
+        return;
+      }
+    } catch {
+      // cross-origin
+    }
+    if (stageOverlayRef.current) {
+      overlayRootRef.current = stageOverlayRef.current;
+      setIframeRoot(stageOverlayRef.current);
+      setHasSameOriginDom(false);
+    }
+  };
+
+  // Rebind overlay immediately whenever activeLinkId or focusedVariant changes (even if iframe was already loaded!)
+  useEffect(() => {
+    if (!activeLinkId) return;
+    const t = setTimeout(() => bindFocusedIframeRoot(focusedVariant), 30);
+    return () => clearTimeout(t);
+  }, [activeLinkId, focusedVariant]);
 
   const addToUrlHistory = (url) => {
     if (!url) return;
@@ -243,6 +292,7 @@ export default function BrowserCanvasApp() {
         return {
           ...l,
           url: href,
+          loadedUrl: href,
           title: href.replace(/^https?:\/\//i, '').slice(0, 36),
           history: hist,
           historyIndex: hist.length - 1,
@@ -277,7 +327,6 @@ export default function BrowserCanvasApp() {
         loadedUrl: url,
         history: [url],
         historyIndex: 0,
-        category: 'Landing',
         note: '',
       },
       ...prev,
@@ -305,6 +354,7 @@ export default function BrowserCanvasApp() {
       tablet: { width: 768, height: 700 },
       mobile: { width: 390, height: 700 },
     });
+    setStagePan({ x: 0, y: 0 });
     setTimeout(() => {
       setActiveLinkId(id);
       setEnteringId(null);
@@ -324,42 +374,27 @@ export default function BrowserCanvasApp() {
     }, 200);
   };
 
-  const orderedVisibleVariants = SCREEN_DEFS.map((d) => d.variant).filter((v) =>
-    visibleScreens.includes(v)
-  );
-
-  const focusScreen = (variant) => {
-    if (variant === focusedVariant) return;
-    setFocusedVariant(variant);
-    setIframeRoot(null);
-    setIsIframeLoading(true);
+  const scrollScreenToCenter = (variant) => {
     setTimeout(() => {
       stageBoxRefs.current[variant]?.scrollIntoView({
         behavior: 'smooth',
         inline: 'center',
         block: 'nearest',
       });
-    }, 40);
+    }, 50);
   };
 
-  const stepFocusedScreen = (dir) => {
-    const list = orderedVisibleVariants;
-    if (list.length <= 1) return;
-    const idx = list.indexOf(focusedVariant);
-    const nextIdx = (idx + dir + list.length) % list.length;
-    focusScreen(list[nextIdx]);
+  const focusScreen = (variant) => {
+    if (variant !== focusedVariant) {
+      setFocusedVariant(variant);
+      setStagePan((p) => ({ ...p, x: 0 }));
+    }
+    scrollScreenToCenter(variant);
   };
 
-  const toggleScreen = (variant) => {
-    if (visibleScreens.includes(variant)) {
-      if (visibleScreens.length <= 1) return; // keep at least 1 screen open
-      const next = visibleScreens.filter((v) => v !== variant);
-      setVisibleScreens(next);
-      if (focusedVariant === variant) {
-        focusScreen(next[0]);
-      }
-    } else {
-      // Match initial height of the currently focused screen
+  // Top bar screen button: create if not open, then select/focus & scroll to it
+  const selectOrOpenScreen = (variant) => {
+    if (!visibleScreens.includes(variant)) {
       const curH = screenSizes[focusedVariant]?.height || 700;
       const def = SCREEN_DEFS.find((d) => d.variant === variant);
       setScreenSizes((prev) => ({
@@ -367,20 +402,24 @@ export default function BrowserCanvasApp() {
         [variant]: { width: prev[variant]?.width || def.width, height: curH },
       }));
       setVisibleScreens((prev) => [...prev, variant]);
-      setTimeout(() => {
-        stageBoxRefs.current[variant]?.scrollIntoView({
-          behavior: 'smooth',
-          inline: 'center',
-          block: 'nearest',
-        });
-      }, 60);
+    }
+    focusScreen(variant);
+  };
+
+  const closeScreen = (variant) => {
+    if (visibleScreens.length <= 1) return;
+    const next = visibleScreens.filter((v) => v !== variant);
+    setVisibleScreens(next);
+    if (focusedVariant === variant) {
+      focusScreen(next[0]);
     }
   };
 
-  const handleIframeLoad = () => {
+  const handleIframeLoad = (variant) => {
+    if (variant !== focusedVariant) return;
     setIsIframeLoading(false);
     try {
-      const doc = iframeRef.current?.contentDocument;
+      const doc = iframeRefs.current[variant]?.contentDocument;
       if (doc?.body) {
         overlayRootRef.current = doc.body;
         setIframeRoot(doc.body);
@@ -400,29 +439,63 @@ export default function BrowserCanvasApp() {
   const startScreenResize = (e, variant, axis) => {
     e.preventDefault();
     e.stopPropagation();
-    setResizingVariant(variant);
+    setResizingState({ variant, axis });
     const startX = e.clientX;
     const startY = e.clientY;
     const init = screenSizes[variant];
+
     const onMove = (ev) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       setScreenSizes((prev) => {
         let nextW = prev[variant].width;
         let nextH = prev[variant].height;
-        if (axis === 'e' || axis === 'se') nextW = Math.max(280, Math.round(init.width + dx));
-        if (axis === 'w') nextW = Math.max(280, Math.round(init.width - dx * 2));
-        if (axis === 's' || axis === 'se') nextH = Math.max(300, Math.round(init.height + dy));
+        if (axis.includes('e')) nextW = Math.max(280, Math.round(init.width + dx));
+        if (axis.includes('w')) nextW = Math.max(280, Math.round(init.width - dx * 2));
+        if (axis.includes('s')) nextH = Math.max(300, Math.round(init.height + dy));
+        if (axis.includes('n')) nextH = Math.max(300, Math.round(init.height - dy));
         return { ...prev, [variant]: { width: nextW, height: nextH } };
       });
     };
-    const onUp = () => {
-      setResizingVariant(null);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+
+    const cleanup = () => {
+      setResizingState(null);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
+  };
+
+  const startStagePan = (e) => {
+    if (e.button !== 0) return;
+    if (e.target !== e.currentTarget && !e.target.dataset?.stageCanvas) return;
+    setIsPanningStage(true);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initPan = { ...stagePan };
+
+    const onMove = (ev) => {
+      const nx = Math.max(-420, Math.min(420, initPan.x + (ev.clientX - startX)));
+      const ny = Math.max(-180, Math.min(180, initPan.y + (ev.clientY - startY)));
+      setStagePan({ x: nx, y: ny });
+    };
+    const cleanup = () => {
+      setIsPanningStage(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
   };
 
   const sendPatchToAntigravity = async () => {
@@ -454,10 +527,10 @@ export default function BrowserCanvasApp() {
   };
 
   const capsuleShadow = isCommentActive
-    ? '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10), 0 18px 56px rgba(245,158,11,0.16)'
+    ? '0 2px 4px rgba(15,23,42,0.06), 0 8px 16px rgba(15,23,42,0.08), 0 20px 40px rgba(15,23,42,0.12), 0 18px 56px rgba(245,158,11,0.18)'
     : isEditActive
-      ? '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10), 0 18px 56px rgba(37,99,235,0.15)'
-      : '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10)';
+      ? '0 2px 4px rgba(15,23,42,0.06), 0 8px 16px rgba(15,23,42,0.08), 0 20px 40px rgba(15,23,42,0.12), 0 18px 56px rgba(37,99,235,0.18)'
+      : '0 2px 4px rgba(15,23,42,0.05), 0 8px 16px rgba(15,23,42,0.07), 0 20px 40px rgba(15,23,42,0.11)';
 
   const filteredLinks = links.filter((l) => {
     const q = searchQuery.trim().toLowerCase();
@@ -493,11 +566,15 @@ export default function BrowserCanvasApp() {
         }
       }}
       style={{
-        backgroundColor: '#f3f5f8',
-        backgroundImage: 'radial-gradient(rgba(15, 23, 42, 0.14) 1.15px, transparent 1.15px)',
+        backgroundColor: isDark ? '#0b0f17' : '#f3f5f8',
+        backgroundImage: isDark
+          ? 'radial-gradient(rgba(255, 255, 255, 0.10) 1.15px, transparent 1.15px)'
+          : 'radial-gradient(rgba(15, 23, 42, 0.14) 1.15px, transparent 1.15px)',
         backgroundSize: '24px 24px',
       }}
-      className="fixed inset-0 overflow-hidden select-none flex flex-col"
+      className={`fixed inset-0 overflow-hidden select-none flex flex-col transition-colors duration-200 ${
+        isDark ? 'text-slate-100' : 'text-slate-900'
+      }`}
     >
       <style>{`
         @keyframes stageEnterMotion {
@@ -522,6 +599,11 @@ export default function BrowserCanvasApp() {
         .visuai-card-add { animation: cardAddScaleUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
       `}</style>
 
+      {/* Transparent drag-capture shield while resizing or panning so iframes never swallow pointerup */}
+      {(resizingState || isPanningStage) && (
+        <div className="fixed inset-0 z-[9990] cursor-grabbing" />
+      )}
+
       {/* Top Bar (Full-width attached bar in Stage Mode; Capsule in Home Mode) */}
       <div
         className={`fixed z-[60] flex flex-col items-center pointer-events-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
@@ -542,32 +624,43 @@ export default function BrowserCanvasApp() {
             key={activeLink ? 'stage-bar' : 'home-capsule'}
             style={{
               boxShadow: activeLink
-                ? '0 2px 12px rgba(15,23,42,0.06)'
+                ? isDark
+                  ? '0 2px 14px rgba(0,0,0,0.4)'
+                  : '0 2px 12px rgba(15,23,42,0.06)'
                 : capsuleShadow,
               transform: activeLink
                 ? undefined
                 : `translate3d(${capsuleProx.x}px, ${capsuleProx.y}px, 0)`,
             }}
-            className={`visuai-capsule-in relative z-20 flex flex-col bg-white/95 backdrop-blur-xl transition-[transform,opacity,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`visuai-capsule-in relative z-20 flex flex-col backdrop-blur-xl transition-[transform,opacity,box-shadow,background-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isDark
+                ? 'bg-slate-900/95 border-white/10 text-slate-100'
+                : 'bg-white/95 border-slate-900/10 text-slate-900'
+            } ${
               activeLink
-                ? 'w-full border-b border-slate-900/10 px-4 py-2'
-                : 'inline-flex max-w-[96vw] rounded-[24px] border border-slate-900/10 p-1.5 pl-4'
+                ? 'w-full border-b px-4 py-2'
+                : 'inline-flex max-w-[96vw] rounded-[24px] border p-1.5 pl-4'
             } ${isAnyEntering || exitingStage ? '-translate-y-6 opacity-0' : 'translate-y-0 opacity-100'}`}
           >
-            <div className={activeLink ? 'w-full flex items-center justify-between gap-3' : 'inline-flex items-center gap-2 w-max'}>
+            <div className={activeLink ? 'w-full flex items-center justify-between gap-2 flex-wrap' : 'inline-flex items-center gap-2 w-max'}>
               {activeLink ? (
                 <>
+                  {/* Left: Back + VISUAI + Browser Nav + URL Input */}
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={exitStageWithMotion}
                       title="Back to Links (Cmd+Shift+O)"
-                      className="h-8 pl-2 pr-3 rounded-full inline-flex items-center gap-1.5 text-slate-800 hover:bg-slate-900/5 cursor-pointer transition-colors"
+                      className={`h-8 pl-2 pr-2.5 rounded-full inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        isDark ? 'text-slate-100 hover:bg-white/10' : 'text-slate-800 hover:bg-slate-900/5'
+                      }`}
                     >
                       <ArrowLeft size={15} />
                       <span className="text-[13px] font-extrabold tracking-wider">VISUAI</span>
                     </button>
-                    <div className="w-px h-4 bg-slate-900/10 mx-0.5" />
+
+                    <div className={`w-px h-4 mx-0.5 ${isDark ? 'bg-white/10' : 'bg-slate-900/10'}`} />
+
                     <TipBtn
                       tooltip="Back (Website)"
                       onClick={() => {
@@ -591,15 +684,17 @@ export default function BrowserCanvasApp() {
                           setFrameUrlInput(prevUrl);
                         } else {
                           try {
-                            iframeRef.current?.contentWindow?.history.back();
+                            iframeRefs.current[focusedVariant]?.contentWindow?.history.back();
                           } catch {
                             // ignore
                           }
                         }
                       }}
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+                      className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer ${
+                        isDark ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-900/5'
+                      }`}
                     >
-                      <ArrowLeft size={16} />
+                      <ArrowLeft size={15} />
                     </TipBtn>
                     <TipBtn
                       tooltip="Forward (Website)"
@@ -624,109 +719,174 @@ export default function BrowserCanvasApp() {
                           setFrameUrlInput(nextUrl);
                         } else {
                           try {
-                            iframeRef.current?.contentWindow?.history.forward();
+                            iframeRefs.current[focusedVariant]?.contentWindow?.history.forward();
                           } catch {
                             // ignore
                           }
                         }
                       }}
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+                      className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer ${
+                        isDark ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-900/5'
+                      }`}
                     >
-                      <ArrowRight size={16} />
+                      <ArrowRight size={15} />
                     </TipBtn>
                     <TipBtn
                       tooltip="Reload"
                       onClick={() => {
-                        if (iframeRef.current) {
+                        const el = iframeRefs.current[focusedVariant];
+                        if (el) {
                           setIsIframeLoading(true);
-                          iframeRef.current.src = getIframeSrc(activeLink.url);
+                          el.src = getIframeSrc(activeLink.url);
                         }
                       }}
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
-                    >
-                      <RotateCw size={15} />
-                    </TipBtn>
-                  </div>
-
-                  <form
-                    className="relative overflow-hidden w-[220px] sm:w-[290px] h-8 rounded-full bg-slate-900/5 flex items-center pl-3.5 pr-1 gap-1 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/30 transition-all"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const nextUrl = normalizeUrl(frameUrlInput);
-                      if (!nextUrl) return;
-                      navigateActiveLinkTo(nextUrl);
-                    }}
-                  >
-                    {isIframeLoading && (
-                      <Loader2 size={12} className="animate-spin text-blue-600 shrink-0" />
-                    )}
-                    <input
-                      type="text"
-                      value={frameUrlInput}
-                      onChange={(e) => setFrameUrlInput(e.target.value)}
-                      className="flex-1 min-w-0 h-7 bg-transparent text-[12.5px] text-slate-900 outline-none"
-                    />
-                    <TipBtn
-                      tooltip={historyMenuOpen ? 'Close History' : 'URL History'}
-                      onClick={() => setHistoryMenuOpen((v) => !v)}
-                      className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                        historyMenuOpen
-                          ? 'bg-slate-900/10 text-slate-900'
-                          : 'text-slate-500 hover:bg-slate-900/5 hover:text-slate-900'
+                      className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer ${
+                        isDark ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-900/5'
                       }`}
                     >
-                      {historyMenuOpen ? <X size={13} /> : <History size={13} />}
+                      <RotateCw size={14} />
                     </TipBtn>
-                    {isIframeLoading && (
-                      <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-blue-100 overflow-hidden">
-                        <div className="h-full w-1/2 bg-gradient-to-r from-blue-500 via-sky-400 to-blue-600 animate-pulse rounded-full" />
-                      </div>
-                    )}
-                  </form>
 
+                    <form
+                      className={`relative overflow-hidden w-[180px] sm:w-[240px] h-8 rounded-full flex items-center pl-3 pr-1 gap-1 transition-all ${
+                        isDark
+                          ? 'bg-white/10 focus-within:bg-slate-800 focus-within:ring-2 focus-within:ring-blue-500/40'
+                          : 'bg-slate-900/5 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/30'
+                      }`}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const nextUrl = normalizeUrl(frameUrlInput);
+                        if (!nextUrl) return;
+                        navigateActiveLinkTo(nextUrl);
+                      }}
+                    >
+                      {isIframeLoading && (
+                        <Loader2 size={12} className="animate-spin text-blue-500 shrink-0" />
+                      )}
+                      <input
+                        type="text"
+                        value={frameUrlInput}
+                        onChange={(e) => setFrameUrlInput(e.target.value)}
+                        className={`flex-1 min-w-0 h-7 bg-transparent text-[12px] outline-none ${
+                          isDark ? 'text-slate-100' : 'text-slate-900'
+                        }`}
+                      />
+                      <TipBtn
+                        tooltip={historyMenuOpen ? 'Close History' : 'URL History'}
+                        onClick={() => setHistoryMenuOpen((v) => !v)}
+                        className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                          historyMenuOpen
+                            ? isDark
+                              ? 'bg-white/20 text-white'
+                              : 'bg-slate-900/10 text-slate-900'
+                            : isDark
+                              ? 'text-slate-300 hover:bg-white/10'
+                              : 'text-slate-500 hover:bg-slate-900/5'
+                        }`}
+                      >
+                        {historyMenuOpen ? <X size={13} /> : <History size={13} />}
+                      </TipBtn>
+                      {isIframeLoading && (
+                        <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-blue-500/20 overflow-hidden">
+                          <div className="h-full w-1/2 bg-gradient-to-r from-blue-500 via-sky-400 to-blue-600 animate-pulse rounded-full" />
+                        </div>
+                      )}
+                    </form>
+                  </div>
+
+                  {/* Center: 4 Screen Type Buttons (Create if needed + Select/Focus + Scroll) */}
+                  <div
+                    className={`inline-flex items-center gap-0.5 rounded-full p-0.5 ${
+                      isDark ? 'bg-white/10' : 'bg-slate-900/5'
+                    }`}
+                  >
+                    {SCREEN_DEFS.map((sd) => {
+                      const Icon = sd.icon;
+                      const isOn = visibleScreens.includes(sd.variant);
+                      const isFocus = focusedVariant === sd.variant;
+                      return (
+                        <button
+                          key={sd.variant}
+                          type="button"
+                          onClick={() => selectOrOpenScreen(sd.variant)}
+                          title={`${isOn ? 'Focus' : 'Open & Focus'} ${sd.label}`}
+                          className={`h-7 px-2.5 rounded-full inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+                            isFocus
+                              ? 'bg-blue-600 text-white shadow-sm'
+                              : isOn
+                                ? isDark
+                                  ? 'bg-white/15 text-white'
+                                  : 'bg-white text-slate-900 shadow-sm'
+                                : isDark
+                                  ? 'text-slate-300 hover:bg-white/10'
+                                  : 'text-slate-500 hover:text-slate-900'
+                          }`}
+                        >
+                          <Icon size={12} />
+                          <span>{sd.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Right: Edit, Comment, Grid, Audit, Tokens, Bridge, Theme, Undo, Copy Patch */}
                   <div className="flex items-center gap-1">
                     <TipBtn
                       tooltip="Edit Mode"
                       onClick={() => editorCmdRef.current?.('toggleEdit')}
-                      className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-all ${
-                        isEditActive ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-900/5'
+                      className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                        isEditActive
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : isDark
+                            ? 'text-slate-300 hover:bg-white/10'
+                            : 'text-slate-600 hover:bg-slate-900/5'
                       }`}
                     >
-                      <Pencil size={15} strokeWidth={2.1} />
+                      <Pencil size={14} strokeWidth={2.1} />
                     </TipBtn>
 
                     <TipBtn
                       tooltip="Comment Mode"
                       onClick={() => editorCmdRef.current?.('toggleComment')}
-                      className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                      className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-all ${
                         isCommentActive
                           ? 'bg-amber-400 text-slate-950 shadow-sm'
-                          : 'text-slate-600 hover:bg-slate-900/5'
+                          : isDark
+                            ? 'text-slate-300 hover:bg-white/10'
+                            : 'text-slate-600 hover:bg-slate-900/5'
                       }`}
                     >
-                      <MessageSquare size={15} strokeWidth={2.1} />
+                      <MessageSquare size={14} strokeWidth={2.1} />
                     </TipBtn>
 
                     <TipBtn
                       tooltip="Website CSS Grid"
                       onClick={() => editorCmdRef.current?.('toggleGrid')}
-                      className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                        editorUi.showGrid ? 'text-rose-600 bg-rose-50/80' : 'text-slate-600 hover:bg-slate-900/5'
+                      className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                        editorUi.showGrid
+                          ? 'text-rose-500 bg-rose-500/15'
+                          : isDark
+                            ? 'text-slate-300 hover:bg-white/10'
+                            : 'text-slate-600 hover:bg-slate-900/5'
                       }`}
                     >
-                      <LayoutGrid size={15} strokeWidth={2.1} />
+                      <LayoutGrid size={14} strokeWidth={2.1} />
                     </TipBtn>
 
                     <TipBtn
                       tooltip="A11y & Contrast Audit"
                       onClick={() => editorCmdRef.current?.('toggleAudit')}
-                      className={`relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                        editorUi.auditMode ? 'text-rose-600 bg-rose-50/90' : 'text-slate-600 hover:bg-slate-900/5'
+                      className={`relative w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                        editorUi.auditMode
+                          ? 'text-rose-500 bg-rose-500/15'
+                          : isDark
+                            ? 'text-slate-300 hover:bg-white/10'
+                            : 'text-slate-600 hover:bg-slate-900/5'
                       }`}
                     >
-                      <Contrast size={15} strokeWidth={2.1} />
+                      <Contrast size={14} strokeWidth={2.1} />
                       {editorUi.auditMode && (editorUi.auditCount || 0) > 0 && (
-                        <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
+                        <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
                           {editorUi.auditCount}
                         </span>
                       )}
@@ -735,43 +895,59 @@ export default function BrowserCanvasApp() {
                     <TipBtn
                       tooltip="Design Tokens"
                       onClick={() => editorCmdRef.current?.('toggleTokens')}
-                      className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
                         editorUi.tokensOpen
-                          ? 'text-indigo-600 bg-indigo-50/90'
-                          : 'text-slate-600 hover:bg-slate-900/5'
+                          ? 'text-indigo-500 bg-indigo-500/15'
+                          : isDark
+                            ? 'text-slate-300 hover:bg-white/10'
+                            : 'text-slate-600 hover:bg-slate-900/5'
                       }`}
                     >
-                      <Palette size={15} strokeWidth={2.1} />
+                      <Palette size={14} strokeWidth={2.1} />
                     </TipBtn>
 
                     <TipBtn
                       tooltip="Antigravity Bridge"
                       onClick={() => setAgySettingsOpen(true)}
-                      className="w-9 h-9 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer transition-colors"
+                      className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                        isDark ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-900/5'
+                      }`}
                     >
-                      <Settings size={15} strokeWidth={2.1} />
+                      <Settings size={14} strokeWidth={2.1} />
+                    </TipBtn>
+
+                    <TipBtn
+                      tooltip={isDark ? 'Light Theme' : 'Dark Theme'}
+                      onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                      className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                        isDark ? 'text-amber-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-900/5'
+                      }`}
+                    >
+                      {isDark ? <Sun size={14} /> : <Moon size={14} />}
                     </TipBtn>
 
                     <TipBtn
                       tooltip="Undo (Ctrl+Z)"
                       disabled={(editorUi.undoCount || 0) === 0}
                       onClick={() => editorCmdRef.current?.('undo')}
-                      className="w-9 h-9 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 disabled:opacity-30 cursor-pointer"
+                      className={`w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-30 cursor-pointer ${
+                        isDark ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-900/5'
+                      }`}
                     >
-                      <Undo2 size={15} />
+                      <Undo2 size={14} />
                     </TipBtn>
 
                     {(editorUi.totalChangesCount || 0) > 0 && (
                       <TipBtn
                         tooltip="Reset All Changes"
                         onClick={() => editorCmdRef.current?.('reset')}
-                        className="w-9 h-9 rounded-full flex items-center justify-center text-amber-600 hover:bg-amber-50 cursor-pointer"
+                        className="w-8 h-8 rounded-full flex items-center justify-center text-amber-500 hover:bg-amber-500/15 cursor-pointer"
                       >
-                        <RotateCcw size={15} />
+                        <RotateCcw size={14} />
                       </TipBtn>
                     )}
 
-                    <div className="w-px h-4 bg-slate-900/10 mx-1" />
+                    <div className={`w-px h-4 mx-0.5 ${isDark ? 'bg-white/10' : 'bg-slate-900/10'}`} />
 
                     <TipBtn
                       tooltip="Copy Patch Code"
@@ -780,18 +956,18 @@ export default function BrowserCanvasApp() {
                         setCopied(true);
                         setTimeout(() => setCopied(false), 1600);
                       }}
-                      className={`h-9 px-4 rounded-full flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer transition-all shadow-sm ${
+                      className={`h-8 px-3.5 rounded-full flex items-center gap-1.5 text-[12px] font-semibold cursor-pointer transition-all shadow-sm ${
                         copied ? 'bg-emerald-500 text-white' : 'bg-blue-600 hover:bg-blue-500 text-white'
                       }`}
                     >
-                      {copied ? <Check size={14} strokeWidth={2.4} /> : <Copy size={14} strokeWidth={2.1} />}
+                      {copied ? <Check size={13} strokeWidth={2.4} /> : <Copy size={13} strokeWidth={2.1} />}
                       <span>{copied ? 'Copied' : 'Copy Patch'}</span>
                     </TipBtn>
                   </div>
                 </>
               ) : (
-                <div className="inline-flex items-center gap-3">
-                  <span className="text-[13.5px] font-extrabold tracking-wider text-slate-900 shrink-0">
+                <div className="inline-flex items-center gap-2.5">
+                  <span className="text-[13.5px] font-extrabold tracking-wider shrink-0">
                     VISUAI
                   </span>
                   <form
@@ -799,22 +975,32 @@ export default function BrowserCanvasApp() {
                       e.preventDefault();
                       handleCreateLink(urlInput);
                     }}
-                    className="w-[260px] sm:w-[380px] h-9 rounded-full bg-slate-900/5 flex items-center pl-4 pr-1.5 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/30 transition-all"
+                    className={`w-[240px] sm:w-[360px] h-9 rounded-full flex items-center pl-4 pr-1.5 transition-all ${
+                      isDark
+                        ? 'bg-white/10 focus-within:bg-slate-800 focus-within:ring-2 focus-within:ring-blue-500/40'
+                        : 'bg-slate-900/5 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/30'
+                    }`}
                   >
                     <input
                       type="text"
                       value={urlInput}
                       onChange={(e) => setUrlInput(e.target.value)}
                       placeholder="Enter URL"
-                      className="flex-1 h-8 bg-transparent text-[13px] text-slate-900 placeholder:text-slate-400 outline-none"
+                      className={`flex-1 h-8 bg-transparent text-[13px] outline-none ${
+                        isDark ? 'text-slate-100 placeholder:text-slate-400' : 'text-slate-900 placeholder:text-slate-400'
+                      }`}
                     />
                     <TipBtn
                       tooltip={historyMenuOpen ? 'Close History' : 'URL History'}
                       onClick={() => setHistoryMenuOpen((v) => !v)}
                       className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
                         historyMenuOpen
-                          ? 'bg-slate-900/10 text-slate-900'
-                          : 'text-slate-500 hover:bg-slate-900/5 hover:text-slate-900'
+                          ? isDark
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-900/10 text-slate-900'
+                          : isDark
+                            ? 'text-slate-300 hover:bg-white/10'
+                            : 'text-slate-500 hover:bg-slate-900/5'
                       }`}
                     >
                       {historyMenuOpen ? <X size={14} /> : <History size={14} />}
@@ -822,11 +1008,22 @@ export default function BrowserCanvasApp() {
                     <TipBtn
                       tooltip="Add Link"
                       type="submit"
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+                      className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${
+                        isDark ? 'text-slate-200 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-900/5'
+                      }`}
                     >
                       <Plus size={15} />
                     </TipBtn>
                   </form>
+                  <TipBtn
+                    tooltip={isDark ? 'Light Theme' : 'Dark Theme'}
+                    onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      isDark ? 'text-amber-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-900/5'
+                    }`}
+                  >
+                    {isDark ? <Sun size={14} /> : <Moon size={14} />}
+                  </TipBtn>
                 </div>
               )}
             </div>
@@ -834,11 +1031,13 @@ export default function BrowserCanvasApp() {
             {/* Expanding Inside-Capsule URL History */}
             <div
               className={`w-0 min-w-full transition-[max-height,opacity,margin,padding] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden ${
-                historyMenuOpen ? 'max-h-64 opacity-100 mt-2 pt-2 border-t border-slate-900/10' : 'max-h-0 opacity-0 mt-0 pt-0'
+                historyMenuOpen
+                  ? `max-h-64 opacity-100 mt-2 pt-2 border-t ${isDark ? 'border-white/10' : 'border-slate-900/10'}`
+                  : 'max-h-0 opacity-0 mt-0 pt-0'
               }`}
             >
               <div className="flex items-center justify-between px-2 pb-1.5">
-                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                   URL History
                 </span>
                 {urlHistory.length > 0 && (
@@ -877,7 +1076,11 @@ export default function BrowserCanvasApp() {
                           handleCreateLink(u);
                         }
                       }}
-                      className="w-full text-left px-2.5 py-1.5 rounded-xl text-[12px] text-slate-700 hover:bg-blue-50 hover:text-blue-600 truncate cursor-pointer transition-colors"
+                      className={`w-full text-left px-2.5 py-1.5 rounded-xl text-[12px] truncate cursor-pointer transition-colors ${
+                        isDark
+                          ? 'text-slate-200 hover:bg-white/10 hover:text-blue-400'
+                          : 'text-slate-700 hover:bg-blue-50 hover:text-blue-600'
+                      }`}
                     >
                       {u}
                     </button>
@@ -885,92 +1088,49 @@ export default function BrowserCanvasApp() {
                 </div>
               )}
             </div>
-            {/* Merged Secondary Controls Row inside Top Bar (Left/Right Screen Focus, 4 Screen Toggles without numeric size) */}
-            {activeLink && !exitingStage && (
-              <div className="mt-1.5 pt-1.5 border-t border-slate-900/[0.06] flex items-center justify-center gap-2 px-1 text-[11px]">
-                <TipBtn
-                  tooltip="Previous Screen"
-                  disabled={orderedVisibleVariants.length <= 1}
-                  onClick={() => stepFocusedScreen(-1)}
-                  className="w-6 h-6 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronLeft size={14} />
-                </TipBtn>
-
-                <div className="flex items-center gap-1.5 flex-wrap justify-center">
-                  {SCREEN_DEFS.map((sd) => {
-                    const Icon = sd.icon;
-                    const isOn = visibleScreens.includes(sd.variant);
-                    const isFocus = focusedVariant === sd.variant;
-                    return (
-                      <button
-                        key={sd.variant}
-                        type="button"
-                        onClick={() => toggleScreen(sd.variant)}
-                        title={`Toggle ${sd.label}`}
-                        className={`h-6 px-2.5 rounded-full inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
-                          isFocus
-                            ? 'bg-blue-600 text-white shadow-sm'
-                            : isOn
-                              ? 'bg-slate-900/10 text-slate-900'
-                              : 'text-slate-500 hover:bg-slate-900/5 hover:text-slate-800'
-                        }`}
-                      >
-                        <Icon size={11} />
-                        <span>{sd.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <TipBtn
-                  tooltip="Next Screen"
-                  disabled={orderedVisibleVariants.length <= 1}
-                  onClick={() => stepFocusedScreen(1)}
-                  className="w-6 h-6 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronRight size={14} />
-                </TipBtn>
-              </div>
-            )}
           </header>
 
           {/* 3 Compact Feature Cards (Empty State Only) */}
           {isCenteredEmpty && (
             <div className="absolute top-[64px] left-1/2 -translate-x-1/2 z-10 grid grid-cols-1 sm:grid-cols-3 gap-3 w-[min(740px,92vw)] pointer-events-auto">
-              <div className="rounded-2xl bg-white/90 backdrop-blur-md border border-slate-900/10 p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
-                <div className="w-7 h-7 rounded-xl bg-slate-900/5 text-slate-700 flex items-center justify-center mb-2">
-                  <Layers size={15} />
-                </div>
-                <div className="text-[12.5px] font-semibold text-slate-800 mb-0.5">
-                  Multi-Viewport Library
-                </div>
-                <p className="text-[11.5px] leading-relaxed text-slate-500">
-                  Organize links with categories and notes, then inspect Wide, Desktop, Tablet, and Mobile side-by-side.
-                </p>
-              </div>
-              <div className="rounded-2xl bg-white/90 backdrop-blur-md border border-slate-900/10 p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
-                <div className="w-7 h-7 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-2">
-                  <Pencil size={15} />
-                </div>
-                <div className="text-[12.5px] font-semibold text-slate-800 mb-0.5">
-                  Live Visual Editing
-                </div>
-                <p className="text-[11.5px] leading-relaxed text-slate-500">
-                  Focus any screen to move, resize, rotate, edit text, or inspect real CSS grids and WCAG contrast.
-                </p>
-              </div>
-              <div className="rounded-2xl bg-white/90 backdrop-blur-md border border-slate-900/10 p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
-                <div className="w-7 h-7 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mb-2">
-                  <MessageSquare size={15} />
-                </div>
-                <div className="text-[12.5px] font-semibold text-slate-800 mb-0.5">
-                  Screen-Aware Patch
-                </div>
-                <p className="text-[11.5px] leading-relaxed text-slate-500">
-                  Pin comments per screen size and export a clean patch stating exactly which viewport each note targets.
-                </p>
-              </div>
+              {[
+                {
+                  icon: Layers,
+                  iconBg: isDark ? 'bg-white/10 text-slate-200' : 'bg-slate-900/5 text-slate-700',
+                  title: 'Multi-Viewport Library',
+                  desc: 'Organize links with notes, then inspect Wide, Desktop, Tablet, and Mobile side-by-side.',
+                },
+                {
+                  icon: Pencil,
+                  iconBg: isDark ? 'bg-blue-500/20 text-blue-400' : 'bg-blue-50 text-blue-600',
+                  title: 'Live Visual Editing',
+                  desc: 'Focus any screen to move, resize, rotate, edit text, or inspect real CSS grids and WCAG contrast.',
+                },
+                {
+                  icon: MessageSquare,
+                  iconBg: isDark ? 'bg-amber-500/20 text-amber-400' : 'bg-amber-50 text-amber-600',
+                  title: 'Screen-Aware Patch',
+                  desc: 'Pin comments per screen size and export a clean patch stating exactly which viewport each note targets.',
+                },
+              ].map((card) => {
+                const CardIcon = card.icon;
+                return (
+                  <div
+                    key={card.title}
+                    className={`rounded-2xl backdrop-blur-md border p-3.5 shadow-[0_6px_24px_rgba(15,23,42,0.05)] ${
+                      isDark ? 'bg-slate-900/90 border-white/10' : 'bg-white/90 border-slate-900/10'
+                    }`}
+                  >
+                    <div className={`w-7 h-7 rounded-xl flex items-center justify-center mb-2 ${card.iconBg}`}>
+                      <CardIcon size={15} />
+                    </div>
+                    <div className="text-[12.5px] font-semibold mb-0.5">{card.title}</div>
+                    <p className={`text-[11.5px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {card.desc}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -978,47 +1138,83 @@ export default function BrowserCanvasApp() {
 
       {activeLink ? (
         <>
-          {/* 1:1 Real-Size Multi-Screen Horizontal Stage (Generous top spacing, centers clicked screen) */}
+          {/* 1:1 Real-Size Multi-Screen Horizontal Stage with Limited Background Pan */}
           <div
-            className={`pt-36 pb-12 flex-1 w-full overflow-x-auto overflow-y-auto px-[22vw] ${
+            ref={stageScrollRef}
+            onPointerDown={startStagePan}
+            className={`pt-24 pb-16 flex-1 w-full overflow-x-auto overflow-y-auto px-[22vw] cursor-grab active:cursor-grabbing ${
               exitingStage ? 'visuai-stage-exit' : 'visuai-stage-enter'
             }`}
           >
-            <div className="min-w-max mx-auto flex items-start justify-center gap-8">
+            <div
+              data-stage-canvas="true"
+              style={{ transform: `translate3d(${stagePan.x}px, ${stagePan.y}px, 0)` }}
+              className="min-w-max mx-auto flex items-start justify-center gap-10 py-6"
+            >
               {SCREEN_DEFS.filter((sd) => visibleScreens.includes(sd.variant)).map((sd) => {
                 const isFocused = focusedVariant === sd.variant;
                 const logical = screenSizes[sd.variant] || { width: sd.width, height: sd.height };
                 const visW = logical.width;
                 const visH = logical.height;
                 const sbRect = stageBoxRefs.current[sd.variant]?.getBoundingClientRect();
+                const isResizingThis = resizingState?.variant === sd.variant;
 
+                // All 8 resize handles (4 edge centers + 4 corners)
                 const handles = [
                   {
-                    axis: 'w',
-                    cx: sbRect ? sbRect.left - 18 : -9999,
-                    cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
-                    posClass: 'top-1/2 -left-5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
-                    pillClass: 'w-2 h-11 rounded-full',
-                  },
-                  {
-                    axis: 'e',
-                    cx: sbRect ? sbRect.right + 18 : -9999,
-                    cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
-                    posClass: 'top-1/2 -right-5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
-                    pillClass: 'w-2 h-11 rounded-full',
+                    axis: 'n',
+                    cx: sbRect ? sbRect.left + sbRect.width / 2 : -9999,
+                    cy: sbRect ? sbRect.top : -9999,
+                    posClass: '-top-3.5 left-1/2 -translate-x-1/2 w-14 h-5 cursor-ns-resize',
+                    pillClass: 'w-10 h-2 rounded-full',
                   },
                   {
                     axis: 's',
                     cx: sbRect ? sbRect.left + sbRect.width / 2 : -9999,
-                    cy: sbRect ? sbRect.bottom + 18 : -9999,
-                    posClass: '-bottom-5 left-1/2 -translate-x-1/2 w-14 h-5 cursor-ns-resize',
-                    pillClass: 'w-11 h-2 rounded-full',
+                    cy: sbRect ? sbRect.bottom : -9999,
+                    posClass: '-bottom-3.5 left-1/2 -translate-x-1/2 w-14 h-5 cursor-ns-resize',
+                    pillClass: 'w-10 h-2 rounded-full',
+                  },
+                  {
+                    axis: 'w',
+                    cx: sbRect ? sbRect.left : -9999,
+                    cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
+                    posClass: 'top-1/2 -left-3.5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
+                    pillClass: 'w-2 h-10 rounded-full',
+                  },
+                  {
+                    axis: 'e',
+                    cx: sbRect ? sbRect.right : -9999,
+                    cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
+                    posClass: 'top-1/2 -right-3.5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
+                    pillClass: 'w-2 h-10 rounded-full',
+                  },
+                  {
+                    axis: 'nw',
+                    cx: sbRect ? sbRect.left : -9999,
+                    cy: sbRect ? sbRect.top : -9999,
+                    posClass: '-top-3 -left-3 w-6 h-6 cursor-nwse-resize',
+                    pillClass: 'w-3 h-3 rounded-full',
+                  },
+                  {
+                    axis: 'ne',
+                    cx: sbRect ? sbRect.right : -9999,
+                    cy: sbRect ? sbRect.top : -9999,
+                    posClass: '-top-3 -right-3 w-6 h-6 cursor-nesw-resize',
+                    pillClass: 'w-3 h-3 rounded-full',
+                  },
+                  {
+                    axis: 'sw',
+                    cx: sbRect ? sbRect.left : -9999,
+                    cy: sbRect ? sbRect.bottom : -9999,
+                    posClass: '-bottom-3 -left-3 w-6 h-6 cursor-nesw-resize',
+                    pillClass: 'w-3 h-3 rounded-full',
                   },
                   {
                     axis: 'se',
-                    cx: sbRect ? sbRect.right + 16 : -9999,
-                    cy: sbRect ? sbRect.bottom + 16 : -9999,
-                    posClass: '-bottom-5 -right-5 w-6 h-6 cursor-nwse-resize',
+                    cx: sbRect ? sbRect.right : -9999,
+                    cy: sbRect ? sbRect.bottom : -9999,
+                    posClass: '-bottom-3 -right-3 w-6 h-6 cursor-nwse-resize',
                     pillClass: 'w-3 h-3 rounded-full',
                   },
                 ];
@@ -1027,20 +1223,22 @@ export default function BrowserCanvasApp() {
                   <div
                     key={sd.variant}
                     style={{ width: visW }}
-                    className={`flex flex-col items-start shrink-0 ${
-                      resizingVariant === sd.variant
+                    className={`flex flex-col items-center shrink-0 ${
+                      isResizingThis
                         ? ''
                         : 'transition-[width] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]'
                     }`}
                   >
-                    {/* Horizontally Sticky Screen Label Capsule (stays visible while part of screen scrolls off-left) */}
-                    <div className="sticky left-4 z-10 mb-2.5 inline-flex items-center">
+                    {/* Centered above screen; sticks at viewport edges only when screen scrolls partially off-screen */}
+                    <div className="sticky left-4 right-4 z-10 mb-3 inline-flex items-center">
                       <div
                         onClick={() => !isFocused && focusScreen(sd.variant)}
                         className={`h-7 pl-3 pr-1.5 rounded-full inline-flex items-center gap-2 text-[11.5px] font-semibold transition-all shadow-sm ${
                           isFocused
                             ? 'bg-blue-600 text-white'
-                            : 'bg-white border border-slate-900/10 text-slate-700 hover:border-blue-400 cursor-pointer'
+                            : isDark
+                              ? 'bg-slate-800 border border-white/10 text-slate-200 hover:border-blue-400 cursor-pointer'
+                              : 'bg-white border border-slate-900/10 text-slate-700 hover:border-blue-400 cursor-pointer'
                         }`}
                       >
                         <span>{sd.label}</span>
@@ -1101,12 +1299,14 @@ export default function BrowserCanvasApp() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              toggleScreen(sd.variant);
+                              closeScreen(sd.variant);
                             }}
                             className={`w-4 h-4 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
                               isFocused
                                 ? 'hover:bg-white/20 text-white/90'
-                                : 'hover:bg-slate-200 text-slate-400 hover:text-slate-700'
+                                : isDark
+                                  ? 'hover:bg-white/10 text-slate-400 hover:text-white'
+                                  : 'hover:bg-slate-200 text-slate-400 hover:text-slate-700'
                             }`}
                             title={`Close ${sd.label}`}
                           >
@@ -1116,7 +1316,7 @@ export default function BrowserCanvasApp() {
                       </div>
                     </div>
 
-                    {/* Screen Frame Box (1:1 real size, pushing neighbors on resize) */}
+                    {/* Screen Frame Box */}
                     <div
                       ref={(el) => {
                         stageBoxRefs.current[sd.variant] = el;
@@ -1131,23 +1331,29 @@ export default function BrowserCanvasApp() {
                           : '0 2px 6px rgba(15,23,42,0.04), 0 12px 28px rgba(15,23,42,0.07)',
                       }}
                       className={`relative bg-white shrink-0 ${
-                        resizingVariant === sd.variant
+                        isResizingThis
                           ? 'transition-[box-shadow,border-color] duration-150'
                           : 'transition-[width,height,box-shadow,border-color] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]'
                       } ${
                         isFocused
                           ? 'border-2 border-blue-600'
-                          : 'border border-slate-900/10 opacity-90 hover:opacity-100 hover:border-blue-400 cursor-pointer'
+                          : isDark
+                            ? 'border border-white/15 opacity-90 hover:opacity-100 hover:border-blue-400 cursor-pointer'
+                            : 'border border-slate-900/10 opacity-90 hover:opacity-100 hover:border-blue-400 cursor-pointer'
                       }`}
                     >
                       <div className="relative w-full h-full overflow-hidden rounded-[8px]">
                         <iframe
-                          ref={isFocused ? iframeRef : undefined}
+                          ref={(el) => {
+                            if (el) iframeRefs.current[sd.variant] = el;
+                          }}
                           src={getIframeSrc(activeLink.loadedUrl || activeLink.url)}
-                          onLoad={isFocused ? handleIframeLoad : undefined}
+                          onLoad={() => handleIframeLoad(sd.variant)}
                           title={`${activeLink.title}-${sd.variant}`}
                           style={{ width: logical.width, height: logical.height }}
-                          className={`border-0 bg-white ${!isFocused ? 'pointer-events-none' : ''}`}
+                          className={`border-0 bg-white ${
+                            !isFocused || resizingState || isPanningStage ? 'pointer-events-none' : ''
+                          }`}
                         />
                         {isFocused && (
                           <div
@@ -1160,29 +1366,39 @@ export default function BrowserCanvasApp() {
                         )}
                       </div>
 
-                      {/* Unscaled Proximity Resize Handles */}
+                      {/* All 8 Proximity Resize Handles (centered on edges & corners, enlarge when grabbed) */}
                       {handles.map((h) => {
+                        const isGrabbed =
+                          resizingState?.variant === sd.variant && resizingState?.axis === h.axis;
                         const dx = stageMouse.x - h.cx;
                         const dy = stageMouse.y - h.cy;
                         const dist = Math.hypot(dx, dy);
-                        const isNear = dist < 56;
-                        const prox = isNear ? Math.max(0, 1 - dist / 56) : 0;
-                        const pullX = isNear ? Math.round(dx * 0.16) : 0;
-                        const pullY = isNear ? Math.round(dy * 0.16) : 0;
+                        const isNear = isGrabbed || dist < 56;
+                        const prox = isGrabbed ? 1 : isNear ? Math.max(0, 1 - dist / 56) : 0;
+                        const pullX = !isGrabbed && isNear ? Math.round(dx * 0.14) : 0;
+                        const pullY = !isGrabbed && isNear ? Math.round(dy * 0.14) : 0;
                         return (
                           <div
                             key={`${sd.variant}-${h.axis}`}
-                            onMouseDown={(e) => startScreenResize(e, sd.variant, h.axis)}
+                            onPointerDown={(e) => startScreenResize(e, sd.variant, h.axis)}
                             style={{
-                              opacity: isNear ? Math.min(1, 0.35 + prox * 0.65) : 0,
-                              transform: isNear
-                                ? `translate(${pullX}px, ${pullY}px) scale(${1 + prox * 0.15})`
-                                : 'scale(0.65)',
+                              opacity: isNear ? Math.min(1, 0.4 + prox * 0.6) : 0,
+                              transform: isGrabbed
+                                ? 'scale(1.3)'
+                                : isNear
+                                  ? `translate(${pullX}px, ${pullY}px) scale(${1 + prox * 0.15})`
+                                  : 'scale(0.65)',
                               pointerEvents: isNear ? 'auto' : 'none',
                             }}
                             className={`absolute ${h.posClass} flex items-center justify-center transition-[opacity,transform] duration-150 ease-out z-20`}
                           >
-                            <span className={`${h.pillClass} bg-white border-2 border-blue-600 shadow-md block`} />
+                            <span
+                              className={`${h.pillClass} shadow-md block transition-colors ${
+                                isGrabbed
+                                  ? 'bg-blue-600 border-2 border-white'
+                                  : 'bg-white border-2 border-blue-600'
+                              }`}
+                            />
                           </div>
                         );
                       })}
@@ -1216,7 +1432,6 @@ export default function BrowserCanvasApp() {
         /* Clean Link Library Home View (Search with animated results + Notes, No Categories) */
         <div className="flex-1 w-full overflow-y-auto pt-20 pb-12 px-4 sm:px-8">
           <div className="max-w-6xl mx-auto">
-            {/* Search Bar */}
             <div className="mb-6 flex items-center justify-center">
               <div className="relative w-full max-w-md">
                 <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -1225,12 +1440,15 @@ export default function BrowserCanvasApp() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search links, titles, or notes..."
-                  className="w-full h-9 pl-9 pr-3.5 rounded-full bg-white/95 border border-slate-900/10 text-[12.5px] text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500 shadow-sm"
+                  className={`w-full h-9 pl-9 pr-3.5 rounded-full border text-[12.5px] outline-none focus:border-blue-500 shadow-sm ${
+                    isDark
+                      ? 'bg-slate-900/90 border-white/10 text-slate-100 placeholder:text-slate-500'
+                      : 'bg-white/95 border-slate-900/10 text-slate-800 placeholder:text-slate-400'
+                  }`}
                 />
               </div>
             </div>
 
-            {/* Links Grid */}
             {filteredLinks.length === 0 ? (
               <div className="py-16 text-center text-[13px] text-slate-400">
                 No matching links found.
@@ -1246,14 +1464,17 @@ export default function BrowserCanvasApp() {
                   return (
                     <div
                       key={item.id}
-                      className={`group visuai-card-add rounded-2xl bg-white border border-slate-900/10 shadow-[0_4px_16px_rgba(15,23,42,0.05)] hover:shadow-[0_14px_32px_rgba(15,23,42,0.10)] hover:-translate-y-1 transition-all duration-200 flex flex-col overflow-hidden ${
+                      className={`group visuai-card-add rounded-2xl border shadow-[0_4px_16px_rgba(15,23,42,0.05)] hover:shadow-[0_14px_32px_rgba(15,23,42,0.12)] hover:-translate-y-1 transition-all duration-200 flex flex-col overflow-hidden ${
+                        isDark ? 'bg-slate-900 border-white/10' : 'bg-white border-slate-900/10'
+                      } ${
                         isDeleting ? 'opacity-0 scale-90 pointer-events-none' : isEntering ? 'scale-105 opacity-0' : ''
                       }`}
                     >
-                      {/* Live Screenshot Preview */}
                       <div
                         onClick={() => enterStageWithMotion(item.id)}
-                        className="relative w-full aspect-[16/10] bg-slate-50 border-b border-slate-900/5 overflow-hidden cursor-pointer"
+                        className={`relative w-full aspect-[16/10] border-b overflow-hidden cursor-pointer ${
+                          isDark ? 'bg-slate-800 border-white/5' : 'bg-slate-50 border-slate-900/5'
+                        }`}
                       >
                         <iframe
                           src={getIframeSrc(item.url)}
@@ -1279,20 +1500,25 @@ export default function BrowserCanvasApp() {
                         </button>
                       </div>
 
-                      {/* Card Body: Title & Note */}
                       <div className="p-3.5 flex flex-col gap-2.5">
                         <button
                           type="button"
                           onClick={() => enterStageWithMotion(item.id)}
                           className="text-left min-w-0 cursor-pointer"
                         >
-                          <div className="text-[13px] font-bold text-slate-900 truncate hover:text-blue-600 transition-colors">
+                          <div className="text-[13px] font-bold truncate hover:text-blue-500 transition-colors">
                             {item.title}
                           </div>
                           <div className="text-[11px] text-slate-400 truncate">{item.url}</div>
                         </button>
 
-                        <div className="flex items-center gap-1.5 rounded-xl bg-slate-50 border border-slate-900/[0.06] px-2.5 py-1.5">
+                        <div
+                          className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 ${
+                            isDark
+                              ? 'bg-white/5 border-white/10'
+                              : 'bg-slate-50 border-slate-900/[0.06]'
+                          }`}
+                        >
                           <StickyNote size={12} className="text-slate-400 shrink-0" />
                           <input
                             type="text"
@@ -1305,7 +1531,9 @@ export default function BrowserCanvasApp() {
                             }}
                             placeholder="Add a note..."
                             dir="auto"
-                            className="w-full bg-transparent text-[11.5px] text-slate-700 placeholder:text-slate-400 outline-none"
+                            className={`w-full bg-transparent text-[11.5px] outline-none ${
+                              isDark ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-700 placeholder:text-slate-400'
+                            }`}
                           />
                         </div>
                       </div>
@@ -1322,23 +1550,25 @@ export default function BrowserCanvasApp() {
       {agySettingsOpen && (
         <div
           onClick={() => setAgySettingsOpen(false)}
-          className="fixed inset-0 bg-slate-900/25 backdrop-blur-sm z-[9999] flex items-center justify-center p-4"
+          className="fixed inset-0 bg-slate-900/35 backdrop-blur-sm z-[9999] flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-white border border-slate-900/10 p-5 shadow-2xl"
+            className={`w-full max-w-md rounded-2xl border p-5 shadow-2xl ${
+              isDark ? 'bg-slate-900 border-white/10 text-slate-100' : 'bg-white border-slate-900/10 text-slate-900'
+            }`}
           >
             <div className="flex items-center justify-between mb-3">
               <div>
-                <h3 className="text-[14px] font-bold text-slate-900">Antigravity Bridge</h3>
-                <p className="text-[11.5px] text-slate-500">
+                <h3 className="text-[14px] font-bold">Antigravity Bridge</h3>
+                <p className={`text-[11.5px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                   Connect VISUAI directly to local Antigravity ConversationService (HTTP+JSON).
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setAgySettingsOpen(false)}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-500/10 cursor-pointer"
               >
                 <X size={15} />
               </button>
@@ -1346,7 +1576,7 @@ export default function BrowserCanvasApp() {
 
             <div className="flex flex-col gap-2.5 mb-4">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">
                   Server Address (ANTIGRAVITY_LS_ADDRESS)
                 </label>
                 <input
@@ -1354,11 +1584,13 @@ export default function BrowserCanvasApp() {
                   value={agyConfig.address}
                   onChange={(e) => setAgyConfig((c) => ({ ...c, address: e.target.value }))}
                   placeholder="127.0.0.1:xxxxx (auto-detected if running inside Antigravity)"
-                  className="w-full h-9 rounded-xl border border-slate-200 px-3 text-[12px] outline-none focus:border-blue-600"
+                  className={`w-full h-9 rounded-xl border px-3 text-[12px] outline-none focus:border-blue-600 ${
+                    isDark ? 'bg-slate-800 border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'
+                  }`}
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">
                   CSRF Token (ANTIGRAVITY_CSRF_TOKEN)
                 </label>
                 <input
@@ -1366,11 +1598,13 @@ export default function BrowserCanvasApp() {
                   value={agyConfig.csrfToken}
                   onChange={(e) => setAgyConfig((c) => ({ ...c, csrfToken: e.target.value }))}
                   placeholder="Optional if Vite started by Antigravity"
-                  className="w-full h-9 rounded-xl border border-slate-200 px-3 text-[12px] outline-none focus:border-blue-600"
+                  className={`w-full h-9 rounded-xl border px-3 text-[12px] outline-none focus:border-blue-600 ${
+                    isDark ? 'bg-slate-800 border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'
+                  }`}
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">
                   Project ID (optional)
                 </label>
                 <input
@@ -1378,34 +1612,44 @@ export default function BrowserCanvasApp() {
                   value={agyConfig.projectId}
                   onChange={(e) => setAgyConfig((c) => ({ ...c, projectId: e.target.value }))}
                   placeholder="ANTIGRAVITY_PROJECT_ID"
-                  className="w-full h-9 rounded-xl border border-slate-200 px-3 text-[12px] outline-none focus:border-blue-600"
+                  className={`w-full h-9 rounded-xl border px-3 text-[12px] outline-none focus:border-blue-600 ${
+                    isDark ? 'bg-slate-800 border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'
+                  }`}
                 />
               </div>
             </div>
 
             {agyStatus && (
-              <div className="mb-3 px-3 py-2 rounded-xl bg-slate-100 text-[11.5px] font-medium text-slate-700">
+              <div className="mb-3 px-3 py-2 rounded-xl bg-blue-500/10 text-[11.5px] font-medium text-blue-500">
                 {agyStatus}
               </div>
             )}
 
-            <div className="mb-4 rounded-xl bg-slate-50 border border-slate-900/10 p-3 text-[11px] text-slate-600">
+            <div
+              className={`mb-4 rounded-xl border p-3 text-[11px] ${
+                isDark ? 'bg-slate-800/70 border-white/10 text-slate-300' : 'bg-slate-50 border-slate-900/10 text-slate-600'
+              }`}
+            >
               <div className="flex items-center justify-between mb-1">
-                <span className="font-bold text-slate-700">How to get these values</span>
+                <span className="font-bold">How to get these values</span>
                 <span
                   className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
                     agyEnvDetected?.available
-                      ? 'bg-emerald-100 text-emerald-700'
-                      : 'bg-slate-200/70 text-slate-600'
+                      ? 'bg-emerald-500/20 text-emerald-500'
+                      : 'bg-slate-500/15 text-slate-400'
                   }`}
                 >
                   {agyEnvDetected?.available ? 'Auto-detected' : 'Manual / Env'}
                 </span>
               </div>
               <p className="leading-relaxed mb-2">
-                When <code className="px-1 py-0.5 rounded bg-white border border-slate-200">npm run dev</code> is started from Antigravity, values are auto-detected. Otherwise run this in your Antigravity terminal:
+                When <code className="px-1 py-0.5 rounded bg-slate-500/15">npm run dev</code> is started from Antigravity, values are auto-detected. Otherwise run this in your Antigravity terminal:
               </p>
-              <div className="flex items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 font-mono text-[10.5px] text-slate-800">
+              <div
+                className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 font-mono text-[10.5px] ${
+                  isDark ? 'bg-slate-900 border-white/10 text-slate-200' : 'bg-white border-slate-200 text-slate-800'
+                }`}
+              >
                 <span>env | grep ANTIGRAVITY_</span>
                 <button
                   type="button"
@@ -1414,7 +1658,7 @@ export default function BrowserCanvasApp() {
                     setCopiedAgyCmd(true);
                     setTimeout(() => setCopiedAgyCmd(false), 1400);
                   }}
-                  className="text-[10px] font-sans font-semibold text-blue-600 hover:text-blue-700 cursor-pointer shrink-0"
+                  className="text-[10px] font-sans font-semibold text-blue-500 hover:text-blue-400 cursor-pointer shrink-0"
                 >
                   {copiedAgyCmd ? 'Copied' : 'Copy'}
                 </button>
@@ -1444,7 +1688,9 @@ export default function BrowserCanvasApp() {
                   }
                   setAgySettingsOpen(false);
                 }}
-                className="h-9 px-4 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-semibold cursor-pointer"
+                className={`h-9 px-4 rounded-full text-[12px] font-semibold cursor-pointer ${
+                  isDark ? 'bg-white text-slate-900 hover:bg-slate-200' : 'bg-slate-900 text-white hover:bg-slate-800'
+                }`}
               >
                 Save
               </button>
