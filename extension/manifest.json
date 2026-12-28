@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "VisualAI",
+  "version": "1.0.0",
+  "description": "Live visual editor, element commenter, CSS Grid & WCAG A11y inspector, and AI patch exporter for any website.",
+  "permissions": ["activeTab", "scripting"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Toggle VisualAI"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["content.css"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
