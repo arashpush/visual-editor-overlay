@@ -155,6 +155,8 @@ export default function BrowserCanvasApp() {
   const iframeRefs = useRef({});
   const stageScrollRef = useRef(null);
   const stageBoxRefs = useRef({});
+  const screenBtnRefs = useRef({});
+  const [focusPill, setFocusPill] = useState({ left: 0, width: 0, ready: false });
   const stageOverlayRef = useRef(null);
   const overlayRootRef = useRef(null);
   const editorCmdRef = useRef(null);
@@ -236,6 +238,21 @@ export default function BrowserCanvasApp() {
     const t = setTimeout(() => bindFocusedIframeRoot(focusedVariant), 30);
     return () => clearTimeout(t);
   }, [activeLinkId, focusedVariant]);
+
+  useEffect(() => {
+    if (!activeLinkId) {
+      setFocusPill({ left: 0, width: 0, ready: false });
+      return;
+    }
+    const updatePill = () => {
+      const btn = screenBtnRefs.current[focusedVariant];
+      if (btn) {
+        setFocusPill({ left: btn.offsetLeft, width: btn.offsetWidth, ready: true });
+      }
+    };
+    const raf = requestAnimationFrame(updatePill);
+    return () => cancelAnimationFrame(raf);
+  }, [activeLinkId, focusedVariant, visibleScreens]);
 
   const addToUrlHistory = (url) => {
     if (!url) return;
@@ -794,12 +811,19 @@ export default function BrowserCanvasApp() {
                     </form>
                   </div>
 
-                  {/* Center: 4 Screen Type Buttons (Create if needed + Select/Focus + Scroll) */}
+                  {/* Center: 4 Screen Type Buttons with Smooth Sliding Blue Focus Capsule */}
                   <div
-                    className={`inline-flex items-center gap-0.5 rounded-full p-0.5 ${
+                    className={`relative inline-flex items-center gap-0.5 rounded-full p-0.5 ${
                       isDark ? 'bg-white/10' : 'bg-slate-900/5'
                     }`}
                   >
+                    {focusPill.ready && (
+                      <div
+                        aria-hidden="true"
+                        style={{ left: focusPill.left, width: focusPill.width }}
+                        className="absolute top-0.5 bottom-0.5 rounded-full bg-blue-600 shadow-sm transition-[left,width] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-none"
+                      />
+                    )}
                     {SCREEN_DEFS.map((sd) => {
                       const Icon = sd.icon;
                       const isOn = visibleScreens.includes(sd.variant);
@@ -807,18 +831,21 @@ export default function BrowserCanvasApp() {
                       return (
                         <button
                           key={sd.variant}
+                          ref={(el) => {
+                            if (el) screenBtnRefs.current[sd.variant] = el;
+                          }}
                           type="button"
                           onClick={() => selectOrOpenScreen(sd.variant)}
                           title={`${isOn ? 'Focus' : 'Open & Focus'} ${sd.label}`}
-                          className={`h-7 px-2.5 rounded-full inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+                          className={`relative z-10 h-7 px-2.5 rounded-full inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors duration-200 ${
                             isFocus
-                              ? 'bg-blue-600 text-white shadow-sm'
+                              ? 'text-white'
                               : isOn
                                 ? isDark
                                   ? 'bg-white/15 text-white'
-                                  : 'bg-white text-slate-900 shadow-sm'
+                                  : 'bg-white/90 text-slate-900 shadow-sm'
                                 : isDark
-                                  ? 'text-slate-300 hover:bg-white/10'
+                                  ? 'text-slate-400 hover:text-slate-200'
                                   : 'text-slate-500 hover:text-slate-900'
                           }`}
                         >
@@ -1159,62 +1186,62 @@ export default function BrowserCanvasApp() {
                 const sbRect = stageBoxRefs.current[sd.variant]?.getBoundingClientRect();
                 const isResizingThis = resizingState?.variant === sd.variant;
 
-                // All 8 resize handles (4 edge centers + 4 corners)
+                // All 8 resize handles (4 edge centers + 4 corners, spaced cleanly away from frame edges)
                 const handles = [
                   {
                     axis: 'n',
                     cx: sbRect ? sbRect.left + sbRect.width / 2 : -9999,
-                    cy: sbRect ? sbRect.top : -9999,
-                    posClass: '-top-3.5 left-1/2 -translate-x-1/2 w-14 h-5 cursor-ns-resize',
+                    cy: sbRect ? sbRect.top - 14 : -9999,
+                    posClass: '-top-5 left-1/2 -translate-x-1/2 w-14 h-5 cursor-ns-resize',
                     pillClass: 'w-10 h-2 rounded-full',
                   },
                   {
                     axis: 's',
                     cx: sbRect ? sbRect.left + sbRect.width / 2 : -9999,
-                    cy: sbRect ? sbRect.bottom : -9999,
-                    posClass: '-bottom-3.5 left-1/2 -translate-x-1/2 w-14 h-5 cursor-ns-resize',
+                    cy: sbRect ? sbRect.bottom + 14 : -9999,
+                    posClass: '-bottom-5 left-1/2 -translate-x-1/2 w-14 h-5 cursor-ns-resize',
                     pillClass: 'w-10 h-2 rounded-full',
                   },
                   {
                     axis: 'w',
-                    cx: sbRect ? sbRect.left : -9999,
+                    cx: sbRect ? sbRect.left - 14 : -9999,
                     cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
-                    posClass: 'top-1/2 -left-3.5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
+                    posClass: 'top-1/2 -left-5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
                     pillClass: 'w-2 h-10 rounded-full',
                   },
                   {
                     axis: 'e',
-                    cx: sbRect ? sbRect.right : -9999,
+                    cx: sbRect ? sbRect.right + 14 : -9999,
                     cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
-                    posClass: 'top-1/2 -right-3.5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
+                    posClass: 'top-1/2 -right-5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
                     pillClass: 'w-2 h-10 rounded-full',
                   },
                   {
                     axis: 'nw',
-                    cx: sbRect ? sbRect.left : -9999,
-                    cy: sbRect ? sbRect.top : -9999,
-                    posClass: '-top-3 -left-3 w-6 h-6 cursor-nwse-resize',
+                    cx: sbRect ? sbRect.left - 12 : -9999,
+                    cy: sbRect ? sbRect.top - 12 : -9999,
+                    posClass: '-top-4 -left-4 w-6 h-6 cursor-nwse-resize',
                     pillClass: 'w-3 h-3 rounded-full',
                   },
                   {
                     axis: 'ne',
-                    cx: sbRect ? sbRect.right : -9999,
-                    cy: sbRect ? sbRect.top : -9999,
-                    posClass: '-top-3 -right-3 w-6 h-6 cursor-nesw-resize',
+                    cx: sbRect ? sbRect.right + 12 : -9999,
+                    cy: sbRect ? sbRect.top - 12 : -9999,
+                    posClass: '-top-4 -right-4 w-6 h-6 cursor-nesw-resize',
                     pillClass: 'w-3 h-3 rounded-full',
                   },
                   {
                     axis: 'sw',
-                    cx: sbRect ? sbRect.left : -9999,
-                    cy: sbRect ? sbRect.bottom : -9999,
-                    posClass: '-bottom-3 -left-3 w-6 h-6 cursor-nesw-resize',
+                    cx: sbRect ? sbRect.left - 12 : -9999,
+                    cy: sbRect ? sbRect.bottom + 12 : -9999,
+                    posClass: '-bottom-4 -left-4 w-6 h-6 cursor-nesw-resize',
                     pillClass: 'w-3 h-3 rounded-full',
                   },
                   {
                     axis: 'se',
-                    cx: sbRect ? sbRect.right : -9999,
-                    cy: sbRect ? sbRect.bottom : -9999,
-                    posClass: '-bottom-3 -right-3 w-6 h-6 cursor-nwse-resize',
+                    cx: sbRect ? sbRect.right + 12 : -9999,
+                    cy: sbRect ? sbRect.bottom + 12 : -9999,
+                    posClass: '-bottom-4 -right-4 w-6 h-6 cursor-nwse-resize',
                     pillClass: 'w-3 h-3 rounded-full',
                   },
                 ];
