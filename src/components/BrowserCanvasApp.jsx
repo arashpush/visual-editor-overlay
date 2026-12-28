@@ -62,6 +62,48 @@ function getIframeSrc(rawUrl) {
   return rawUrl;
 }
 
+function injectBridgeHtml(html, targetUrl) {
+  try {
+    const finalUrlObj = new URL(targetUrl);
+    const cleaned = html.replace(/<meta[^>]*http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi, '');
+    const navScript = `<script>(function(){
+      var baseOrigin = ${JSON.stringify(finalUrlObj.origin)};
+      var toTargetUrl = function(raw) {
+        try {
+          var u = new URL(raw, baseOrigin + window.location.pathname + window.location.search);
+          if (u.origin === window.location.origin) {
+            return new URL(u.pathname + u.search + u.hash, baseOrigin).href;
+          }
+          return u.href;
+        } catch(err) { return raw; }
+      };
+      window.open = function(u) {
+        if (u) window.parent.postMessage({ type: 'VISUAI_NAVIGATE', url: toTargetUrl(u) }, '*');
+        return null;
+      };
+      document.addEventListener('click', function(e) {
+        if (window.__visuaiBlockNav) return;
+        if (e.defaultPrevented) return;
+        var el = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+        var a = el && el.closest ? el.closest('a[href]') : null;
+        if (!a) return;
+        var raw = a.getAttribute('href') || '';
+        if (!raw || raw.startsWith('#') || raw.startsWith('javascript:') || raw.startsWith('mailto:') || raw.startsWith('tel:')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        window.parent.postMessage({ type: 'VISUAI_NAVIGATE', url: toTargetUrl(raw) }, '*');
+      }, false);
+    })();</script>`;
+    const baseTag = `<base href="${targetUrl}" />${navScript}`;
+    if (/<head[^>]*>/i.test(cleaned)) {
+      return cleaned.replace(/<head[^>]*>/i, (m) => `${m}${baseTag}`);
+    }
+    return `${baseTag}${cleaned}`;
+  } catch {
+    return html;
+  }
+}
+
 function TipBtn({ tooltip, children, className = '', ...props }) {
   return (
     <div className="relative group/tip inline-flex items-center justify-center">
@@ -156,6 +198,8 @@ export default function BrowserCanvasApp() {
   const stageScrollRef = useRef(null);
   const stageBoxRefs = useRef({});
   const screenBtnRefs = useRef({});
+  const srcDocCacheRef = useRef({});
+  const [srcDocMap, setSrcDocMap] = useState({});
   const [focusPill, setFocusPill] = useState({ left: 0, width: 0, ready: false });
   const stageOverlayRef = useRef(null);
   const overlayRootRef = useRef(null);
@@ -231,6 +275,48 @@ export default function BrowserCanvasApp() {
       setHasSameOriginDom(false);
     }
   };
+
+  // In static production (e.g. GitHub Pages), fetch cross-origin HTML via CORS proxy into srcDoc so Edit/Comment/Grid/Audit have full same-origin DOM access
+  useEffect(() => {
+    if (import.meta.env.DEV || !activeLink) return;
+    const targetUrl = activeLink.loadedUrl || activeLink.url;
+    if (!targetUrl || srcDocCacheRef.current[targetUrl]) return;
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.origin === window.location.origin || /^(localhost|127\.0\.0\.1)$/i.test(parsed.hostname)) {
+        return;
+      }
+    } catch {
+      return;
+    }
+
+    let cancelled = false;
+    const fetchHtml = async () => {
+      const endpoints = [
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+        `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
+      ];
+      for (const ep of endpoints) {
+        try {
+          const res = await fetch(ep);
+          if (!res.ok) continue;
+          const html = await res.text();
+          if (html && !cancelled) {
+            const wrapped = injectBridgeHtml(html, targetUrl);
+            srcDocCacheRef.current[targetUrl] = wrapped;
+            setSrcDocMap((prev) => ({ ...prev, [targetUrl]: wrapped }));
+            return;
+          }
+        } catch {
+          // try next fallback
+        }
+      }
+    };
+    fetchHtml();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLink?.id, activeLink?.loadedUrl, activeLink?.url]);
 
   // Rebind overlay immediately whenever activeLinkId or focusedVariant changes (even if iframe was already loaded!)
   useEffect(() => {
@@ -1370,18 +1456,25 @@ export default function BrowserCanvasApp() {
                       }`}
                     >
                       <div className="relative w-full h-full overflow-hidden rounded-[8px]">
-                        <iframe
-                          ref={(el) => {
-                            if (el) iframeRefs.current[sd.variant] = el;
-                          }}
-                          src={getIframeSrc(activeLink.loadedUrl || activeLink.url)}
-                          onLoad={() => handleIframeLoad(sd.variant)}
-                          title={`${activeLink.title}-${sd.variant}`}
-                          style={{ width: logical.width, height: logical.height }}
-                          className={`border-0 bg-white ${
-                            !isFocused || resizingState || isPanningStage ? 'pointer-events-none' : ''
-                          }`}
-                        />
+                        {(() => {
+                          const targetUrl = activeLink.loadedUrl || activeLink.url;
+                          const prodSrcDoc = !import.meta.env.DEV ? srcDocMap[targetUrl] : undefined;
+                          return (
+                            <iframe
+                              ref={(el) => {
+                                if (el) iframeRefs.current[sd.variant] = el;
+                              }}
+                              src={prodSrcDoc ? undefined : getIframeSrc(targetUrl)}
+                              srcDoc={prodSrcDoc}
+                              onLoad={() => handleIframeLoad(sd.variant)}
+                              title={`${activeLink.title}-${sd.variant}`}
+                              style={{ width: logical.width, height: logical.height }}
+                              className={`border-0 bg-white ${
+                                !isFocused || resizingState || isPanningStage ? 'pointer-events-none' : ''
+                              }`}
+                            />
+                          );
+                        })()}
                         {isFocused && (
                           <div
                             ref={stageOverlayRef}
