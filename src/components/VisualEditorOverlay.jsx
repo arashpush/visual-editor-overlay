@@ -1461,8 +1461,12 @@ export default function VisualEditorOverlay({
   const solvedComments = comments.filter((c) => c.resolved);
 
   const buildPatchPayload = useCallback(() => {
+    const formatScreen = (vp) =>
+      vp ? `${vp.variant || 'desktop'} (${vp.width}×${vp.height})` : undefined;
+
     const changes = Object.entries(editsMap).map(([id, data]) => ({
       id,
+      screen: formatScreen(data.viewport || viewportInfo),
       selector: data.selector,
       tag: data.tag,
       ...(data.newText !== undefined
@@ -1479,26 +1483,37 @@ export default function VisualEditorOverlay({
     return {
       type: 'VISUAL_EDITOR_PATCH_V1',
       page: pageLabel,
-      viewport: viewportInfo || undefined,
-      title: document.title || pageLabel,
+      screen: formatScreen(viewportInfo),
       generatedAt: new Date().toISOString(),
-      groups: Object.entries(groups).map(([groupId, memberIds]) => ({
-        groupId,
-        members: memberIds.map((mId) => {
-          const el = elRegistryRef.current.get(mId);
-          return (editsMap[mId] && editsMap[mId].selector) || getUniqueSelector(el);
-        }),
-      })),
+      ...(Object.keys(groups).length > 0
+        ? {
+            groups: Object.entries(groups).map(([groupId, memberIds]) => ({
+              groupId,
+              members: memberIds.map((mId) => {
+                const el = elRegistryRef.current.get(mId);
+                return (editsMap[mId] && editsMap[mId].selector) || getUniqueSelector(el);
+              }),
+            })),
+          }
+        : {}),
       changes,
-      comments: openComments.map((c) => ({
-        id: c.id,
-        comment: c.text,
-        viewport: c.viewport || viewportInfo || undefined,
-        target: c.target,
-        reactSource: c.reactSource || undefined,
-        section: c.section,
-        position: { x: c.docX, y: c.docY },
-      })),
+      comments: openComments.map((c) => {
+        const vp = c.viewport || viewportInfo;
+        return {
+          id: c.id,
+          screen: formatScreen(vp),
+          comment: c.text,
+          where: {
+            selector: c.target?.selector,
+            tag: c.target?.tag,
+            ...(c.target?.textSnippet ? { text: c.target.textSnippet } : {}),
+            ...(c.section?.heading || c.section?.selector
+              ? { section: c.section.heading || c.section.selector }
+              : {}),
+            ...(c.reactSource?.component ? { component: c.reactSource.component } : {}),
+          },
+        };
+      }),
     };
   }, [editsMap, groups, openComments, pageLabel, findGroupForId, viewportInfo]);
 
