@@ -110,6 +110,7 @@ export default function BrowserCanvasApp() {
     mobile: { width: 390, height: 700 },
   });
   const [editingSize, setEditingSize] = useState(null); // { variant, w, h } | null
+  const [resizingVariant, setResizingVariant] = useState(null);
 
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
   const [urlHistory, setUrlHistory] = useState(() => {
@@ -399,6 +400,7 @@ export default function BrowserCanvasApp() {
   const startScreenResize = (e, variant, axis) => {
     e.preventDefault();
     e.stopPropagation();
+    setResizingVariant(variant);
     const startX = e.clientX;
     const startY = e.clientY;
     const init = screenSizes[variant];
@@ -415,6 +417,7 @@ export default function BrowserCanvasApp() {
       });
     };
     const onUp = () => {
+      setResizingVariant(null);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
@@ -519,35 +522,51 @@ export default function BrowserCanvasApp() {
         .visuai-card-add { animation: cardAddScaleUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
       `}</style>
 
-      {/* Top Capsule(s) */}
+      {/* Top Bar (Full-width attached bar in Stage Mode; Capsule in Home Mode) */}
       <div
-        className={`fixed left-4 right-4 z-[60] flex flex-col items-center pointer-events-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          isCenteredEmpty ? 'top-[37%] -translate-y-1/2' : 'top-3 translate-y-0'
+        className={`fixed z-[60] flex flex-col items-center pointer-events-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          activeLink
+            ? 'top-0 left-0 right-0'
+            : isCenteredEmpty
+              ? 'left-4 right-4 top-[37%] -translate-y-1/2'
+              : 'left-4 right-4 top-3 translate-y-0'
         }`}
       >
-        <div ref={capsuleWrapRef} className="relative pointer-events-auto flex flex-col items-center">
-          {/* Main Top Capsule */}
+        <div
+          ref={capsuleWrapRef}
+          className={`relative pointer-events-auto flex flex-col items-center ${
+            activeLink ? 'w-full' : ''
+          }`}
+        >
           <header
-            key={activeLink ? 'stage-capsule' : 'home-capsule'}
+            key={activeLink ? 'stage-bar' : 'home-capsule'}
             style={{
-              boxShadow: capsuleShadow,
-              transform: `translate3d(${capsuleProx.x}px, ${capsuleProx.y}px, 0)`,
+              boxShadow: activeLink
+                ? '0 2px 12px rgba(15,23,42,0.06)'
+                : capsuleShadow,
+              transform: activeLink
+                ? undefined
+                : `translate3d(${capsuleProx.x}px, ${capsuleProx.y}px, 0)`,
             }}
-            className={`visuai-capsule-in relative z-20 inline-flex flex-col max-w-[96vw] rounded-[24px] bg-white/95 backdrop-blur-xl border border-slate-900/10 transition-[transform,opacity,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              activeLink ? 'p-1.5 pl-2.5' : 'p-1.5 pl-4'
+            className={`visuai-capsule-in relative z-20 flex flex-col bg-white/95 backdrop-blur-xl transition-[transform,opacity,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              activeLink
+                ? 'w-full border-b border-slate-900/10 px-4 py-2'
+                : 'inline-flex max-w-[96vw] rounded-[24px] border border-slate-900/10 p-1.5 pl-4'
             } ${isAnyEntering || exitingStage ? '-translate-y-6 opacity-0' : 'translate-y-0 opacity-100'}`}
           >
-            <div className="inline-flex items-center gap-2 w-max">
+            <div className={activeLink ? 'w-full flex items-center justify-between gap-3' : 'inline-flex items-center gap-2 w-max'}>
               {activeLink ? (
                 <>
-                  <div className="flex items-center gap-1">
-                    <TipBtn
-                      tooltip="Back to Links (Cmd+Shift+O)"
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
                       onClick={exitStageWithMotion}
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
+                      title="Back to Links (Cmd+Shift+O)"
+                      className="h-8 pl-2 pr-3 rounded-full inline-flex items-center gap-1.5 text-slate-800 hover:bg-slate-900/5 cursor-pointer transition-colors"
                     >
-                      <LayoutGrid size={16} />
-                    </TipBtn>
+                      <ArrowLeft size={15} />
+                      <span className="text-[13px] font-extrabold tracking-wider">VISUAI</span>
+                    </button>
                     <div className="w-px h-4 bg-slate-900/10 mx-0.5" />
                     <TipBtn
                       tooltip="Back (Website)"
@@ -866,9 +885,9 @@ export default function BrowserCanvasApp() {
                 </div>
               )}
             </div>
-            {/* Merged Secondary Controls Row inside Main Top Capsule (Left/Right Screen Focus, 4 Screen Toggles, Editable Size) */}
+            {/* Merged Secondary Controls Row inside Top Bar (Left/Right Screen Focus, 4 Screen Toggles without numeric size) */}
             {activeLink && !exitingStage && (
-              <div className="mt-1.5 pt-1.5 border-t border-slate-900/[0.06] flex items-center justify-between gap-2 px-1 text-[11px]">
+              <div className="mt-1.5 pt-1.5 border-t border-slate-900/[0.06] flex items-center justify-center gap-2 px-1 text-[11px]">
                 <TipBtn
                   tooltip="Previous Screen"
                   disabled={orderedVisibleVariants.length <= 1}
@@ -879,54 +898,6 @@ export default function BrowserCanvasApp() {
                 </TipBtn>
 
                 <div className="flex items-center gap-1.5 flex-wrap justify-center">
-                  {editingSize?.variant === focusedVariant ? (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const w = Math.max(280, Math.min(2400, Number(editingSize.w) || focusedSize.width));
-                        const h = Math.max(300, Math.min(2400, Number(editingSize.h) || focusedSize.height));
-                        setScreenSizes((prev) => ({ ...prev, [focusedVariant]: { width: w, height: h } }));
-                        setEditingSize(null);
-                      }}
-                      className="inline-flex items-center gap-1 bg-slate-100 rounded-full px-2 py-0.5"
-                    >
-                      <input
-                        autoFocus
-                        type="number"
-                        value={editingSize.w}
-                        onChange={(e) => setEditingSize((s) => ({ ...s, w: e.target.value }))}
-                        onKeyDown={(e) => e.key === 'Escape' && setEditingSize(null)}
-                        className="w-12 bg-white rounded px-1 text-center font-mono text-[10.5px] outline-none border border-blue-400"
-                      />
-                      <span className="text-slate-400">×</span>
-                      <input
-                        type="number"
-                        value={editingSize.h}
-                        onChange={(e) => setEditingSize((s) => ({ ...s, h: e.target.value }))}
-                        onKeyDown={(e) => e.key === 'Escape' && setEditingSize(null)}
-                        className="w-12 bg-white rounded px-1 text-center font-mono text-[10.5px] outline-none border border-blue-400"
-                      />
-                      <button type="submit" className="hidden" />
-                    </form>
-                  ) : (
-                    <button
-                      type="button"
-                      onDoubleClick={() =>
-                        setEditingSize({
-                          variant: focusedVariant,
-                          w: String(focusedSize.width),
-                          h: String(focusedSize.height),
-                        })
-                      }
-                      title="Double-click to edit width × height"
-                      className="px-2 py-0.5 rounded-full bg-slate-900/5 hover:bg-slate-900/10 font-mono text-[10.5px] text-slate-600 cursor-text"
-                    >
-                      {focusedSize.width}×{focusedSize.height}
-                    </button>
-                  )}
-
-                  <div className="w-px h-3.5 bg-slate-900/10 mx-0.5" />
-
                   {SCREEN_DEFS.map((sd) => {
                     const Icon = sd.icon;
                     const isOn = visibleScreens.includes(sd.variant);
@@ -936,8 +907,8 @@ export default function BrowserCanvasApp() {
                         key={sd.variant}
                         type="button"
                         onClick={() => toggleScreen(sd.variant)}
-                        title={`Toggle ${sd.label} (${sd.width}px)`}
-                        className={`h-6 px-2 rounded-full inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+                        title={`Toggle ${sd.label}`}
+                        className={`h-6 px-2.5 rounded-full inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
                           isFocus
                             ? 'bg-blue-600 text-white shadow-sm'
                             : isOn
@@ -1007,9 +978,9 @@ export default function BrowserCanvasApp() {
 
       {activeLink ? (
         <>
-          {/* 1:1 Real-Size Multi-Screen Horizontal Stage (No Canvas Zoom/Pan, Sticky Screen Pills) */}
+          {/* 1:1 Real-Size Multi-Screen Horizontal Stage (Generous top spacing, centers clicked screen) */}
           <div
-            className={`pt-28 pb-10 flex-1 w-full overflow-x-auto overflow-y-auto px-8 ${
+            className={`pt-36 pb-12 flex-1 w-full overflow-x-auto overflow-y-auto px-[22vw] ${
               exitingStage ? 'visuai-stage-exit' : 'visuai-stage-enter'
             }`}
           >
@@ -1056,7 +1027,11 @@ export default function BrowserCanvasApp() {
                   <div
                     key={sd.variant}
                     style={{ width: visW }}
-                    className="flex flex-col items-start shrink-0"
+                    className={`flex flex-col items-start shrink-0 ${
+                      resizingVariant === sd.variant
+                        ? ''
+                        : 'transition-[width] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                    }`}
                   >
                     {/* Horizontally Sticky Screen Label Capsule (stays visible while part of screen scrolls off-left) */}
                     <div className="sticky left-4 z-10 mb-2.5 inline-flex items-center">
@@ -1073,6 +1048,11 @@ export default function BrowserCanvasApp() {
                         {editingSize?.variant === sd.variant ? (
                           <form
                             onClick={(e) => e.stopPropagation()}
+                            onBlur={(e) => {
+                              if (!e.currentTarget.contains(e.relatedTarget)) {
+                                setEditingSize(null);
+                              }
+                            }}
                             onSubmit={(e) => {
                               e.preventDefault();
                               const w = Math.max(280, Math.min(2400, Number(editingSize.w) || logical.width));
@@ -1150,7 +1130,11 @@ export default function BrowserCanvasApp() {
                           ? '0 1px 2px rgba(15,23,42,0.03), 0 4px 8px rgba(15,23,42,0.04), 0 12px 24px rgba(15,23,42,0.06), 0 28px 56px rgba(15,23,42,0.09), 0 48px 96px rgba(15,23,42,0.08)'
                           : '0 2px 6px rgba(15,23,42,0.04), 0 12px 28px rgba(15,23,42,0.07)',
                       }}
-                      className={`relative bg-white shrink-0 transition-[box-shadow,border-color] duration-150 ${
+                      className={`relative bg-white shrink-0 ${
+                        resizingVariant === sd.variant
+                          ? 'transition-[box-shadow,border-color] duration-150'
+                          : 'transition-[width,height,box-shadow,border-color] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                      } ${
                         isFocused
                           ? 'border-2 border-blue-600'
                           : 'border border-slate-900/10 opacity-90 hover:opacity-100 hover:border-blue-400 cursor-pointer'
