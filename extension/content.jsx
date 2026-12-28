@@ -3,9 +3,6 @@ import { createRoot } from 'react-dom/client';
 import {
   Pencil,
   MessageSquare,
-  LayoutGrid,
-  Contrast,
-  Palette,
   Undo2,
   RotateCcw,
   Copy,
@@ -41,10 +38,10 @@ function VisualAIExtensionApp({ onClose }) {
       <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[2147483646] pointer-events-auto">
         <header
           style={{ boxShadow: capsuleShadow }}
-          className="inline-flex items-center gap-1.5 rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 p-1.5 pl-4 text-slate-900"
+          className="inline-flex items-center gap-1.5 rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 p-1.5 pl-4 pr-1.5 text-slate-900"
         >
           <span className="text-[13px] font-extrabold tracking-wider text-slate-900 mr-1 select-none">
-            VisualAI
+            VISUAI
           </span>
 
           <div className="w-px h-4 bg-slate-900/10 mx-0.5" />
@@ -73,50 +70,6 @@ function VisualAIExtensionApp({ onClose }) {
             }`}
           >
             <MessageSquare size={14} strokeWidth={2.1} />
-          </button>
-
-          <button
-            type="button"
-            title="Website CSS Grid"
-            onClick={() => editorCmdRef.current?.('toggleGrid')}
-            className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-              editorUi.showGrid
-                ? 'text-rose-600 bg-rose-50'
-                : 'text-slate-600 hover:bg-slate-900/5'
-            }`}
-          >
-            <LayoutGrid size={14} strokeWidth={2.1} />
-          </button>
-
-          <button
-            type="button"
-            title="A11y & Contrast Audit"
-            onClick={() => editorCmdRef.current?.('toggleAudit')}
-            className={`relative w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-              editorUi.auditMode
-                ? 'text-rose-600 bg-rose-50'
-                : 'text-slate-600 hover:bg-slate-900/5'
-            }`}
-          >
-            <Contrast size={14} strokeWidth={2.1} />
-            {editorUi.auditMode && (editorUi.auditCount || 0) > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
-                {editorUi.auditCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            title="Design Tokens"
-            onClick={() => editorCmdRef.current?.('toggleTokens')}
-            className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-              editorUi.tokensOpen
-                ? 'text-indigo-600 bg-indigo-50'
-                : 'text-slate-600 hover:bg-slate-900/5'
-            }`}
-          >
-            <Palette size={14} strokeWidth={2.1} />
           </button>
 
           <button
@@ -162,9 +115,9 @@ function VisualAIExtensionApp({ onClose }) {
 
           <button
             type="button"
-            title="Close VisualAI"
+            title="Close VISUAI"
             onClick={onClose}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-900/5 hover:text-slate-800 cursor-pointer ml-0.5"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-900/5 hover:text-slate-800 cursor-pointer"
           >
             <X size={14} />
           </button>

@@ -8,9 +8,15 @@ function copyExtensionAssets() {
     name: 'copy-extension-assets',
     closeBundle() {
       const outDir = path.resolve('extension/dist');
-      fs.mkdirSync(outDir, { recursive: true });
+      fs.mkdirSync(path.join(outDir, 'icons'), { recursive: true });
       fs.copyFileSync('extension/manifest.json', path.join(outDir, 'manifest.json'));
       fs.copyFileSync('extension/background.js', path.join(outDir, 'background.js'));
+      for (const s of [16, 48, 128]) {
+        fs.copyFileSync(
+          `extension/icons/icon-${s}.png`,
+          path.join(outDir, 'icons', `icon-${s}.png`)
+        );
+      }
     },
   };
 }
