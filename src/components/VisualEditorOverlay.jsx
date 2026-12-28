@@ -1533,6 +1533,9 @@ export default function VisualEditorOverlay({
       return { r: 255, g: 255, b: 255, a: 1 };
     };
 
+    const rgbToHex = ({ r, g, b }) =>
+      '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+
     const issues = [];
     const isMobileVp = (viewportInfo?.width || targetWin.innerWidth) <= 480;
     const nodes = rootEl.querySelectorAll('h1,h2,h3,h4,h5,h6,p,a,button,span,label,li,img,input,select');
@@ -1557,6 +1560,7 @@ export default function VisualEditorOverlay({
             id: `a11y-${count++}`,
             kind: 'alt',
             label: 'Missing alt',
+            detail: `${Math.round(rect.width)}×${Math.round(rect.height)}px • Add descriptive alt attribute`,
             tag,
             selector,
             textSnippet,
@@ -1573,6 +1577,7 @@ export default function VisualEditorOverlay({
             id: `a11y-${count++}`,
             kind: 'touch',
             label: `Small tap ${Math.round(rect.width)}×${Math.round(rect.height)}`,
+            detail: `Current ${Math.round(rect.width)}×${Math.round(rect.height)}px • Recommended ≥ 44×44px`,
             tag,
             selector,
             textSnippet,
@@ -1589,13 +1594,17 @@ export default function VisualEditorOverlay({
         if (fg && bg) {
           const ratio = contrastRatio(fg, bg);
           const fontSize = parseFloat(style.fontSize) || 14;
-          const isLarge = fontSize >= 24 || (fontSize >= 18.66 && Number(style.fontWeight) >= 700);
+          const fontWeight = style.fontWeight || '400';
+          const isLarge = fontSize >= 24 || (fontSize >= 18.66 && Number(fontWeight) >= 700);
           const minRatio = isLarge ? 3 : 4.5;
           if (ratio < minRatio) {
             issues.push({
               id: `a11y-${count++}`,
               kind: 'contrast',
               label: `Contrast ${ratio.toFixed(1)}:1`,
+              detail: `${ratio.toFixed(2)}:1 (requires ≥ ${minRatio}:1) • ${Math.round(fontSize)}px / ${fontWeight}`,
+              fgHex: rgbToHex(fg),
+              bgHex: rgbToHex(bg),
               tag,
               selector,
               textSnippet,
@@ -1979,38 +1988,101 @@ export default function VisualEditorOverlay({
           "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
       }}
     >
-      {/* 12-Column + Baseline Layout Grid Overlay (constrained to frame when rootRef is provided) */}
+      {/* Real Website CSS Grid & Flex Track Overlay (reads actual DOM layout containers) */}
       {!isStandby && showGrid && (() => {
-        const gridBounds = curFrameEl
-          ? (() => {
-              const r = curFrameEl.getBoundingClientRect();
-              return { top: r.top, left: r.left, width: r.width, height: r.height };
-            })()
-          : rootRef?.current
-            ? (() => {
-                const r = rootRef.current.getBoundingClientRect();
-                return { top: r.top, left: r.left, width: r.width, height: r.height };
-              })()
-            : { top: 0, left: 0, right: 0, bottom: 0 };
-        return (
-          <div
-            aria-hidden="true"
-            className="fixed z-[9990] pointer-events-none overflow-hidden"
-            style={{
-              ...gridBounds,
-              backgroundImage:
-                'linear-gradient(to bottom, rgba(37, 99, 235, 0.08) 1px, transparent 1px)',
-              backgroundSize: '100% 24px',
-            }}
-          >
-            <div className="w-full h-full px-4 sm:px-8 grid grid-cols-4 sm:grid-cols-8 lg:grid-cols-12 gap-4 sm:gap-6">
-              {Array.from({ length: 12 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="h-full bg-rose-500/[0.06] border-x border-rose-500/15"
-                />
-              ))}
+        const { rootEl: gRoot, targetWin: gWin } = getTargetContext();
+        if (!gRoot || !gWin) return null;
+        const gridBoxes = [];
+        const allNodes = gRoot.querySelectorAll('*');
+        const limit = Math.min(allNodes.length, 400);
+        for (let i = 0; i < limit; i++) {
+          const el = allNodes[i];
+          if (isEditorUi(el)) continue;
+          const st = gWin.getComputedStyle(el);
+          const isGrid = st.display === 'grid' || st.display === 'inline-grid';
+          const isFlex = (st.display === 'flex' || st.display === 'inline-flex') && parseFloat(st.gap || st.columnGap || '0') > 0;
+          if (!isGrid && !isFlex) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 20 || r.height < 20) continue;
+          const hostR = toHostRect(r);
+          const scale = curFrameEl ? curFrameEl.getBoundingClientRect().width / Math.max(1, curFrameEl.clientWidth) : 1;
+          const colTracks = isGrid
+            ? st.gridTemplateColumns
+                .split(/\s+/)
+                .map((v) => parseFloat(v))
+                .filter((n) => Number.isFinite(n) && n > 0)
+            : [];
+          const colGap = (parseFloat(st.columnGap) || 0) * scale;
+          const rowGap = (parseFloat(st.rowGap) || 0) * scale;
+          const padL = (parseFloat(st.paddingLeft) || 0) * scale;
+          const padT = (parseFloat(st.paddingTop) || 0) * scale;
+          gridBoxes.push({
+            key: `wgrid-${i}`,
+            isGrid,
+            hostR,
+            colTracks: colTracks.map((w) => w * scale),
+            colGap,
+            rowGap,
+            padL,
+            padT,
+            label: isGrid
+              ? `grid • ${colTracks.length || 1} cols${colGap ? ` • gap ${Math.round(parseFloat(st.columnGap))}px` : ''}`
+              : `flex • gap ${Math.round(parseFloat(st.gap || st.columnGap || '0'))}px`,
+          });
+        }
+
+        if (gridBoxes.length === 0) {
+          return (
+            <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[9990] px-3 py-1.5 rounded-full bg-slate-900/85 text-white text-[11px] font-medium shadow-lg pointer-events-none">
+              No CSS Grid / gap Flex containers detected on this page
             </div>
+          );
+        }
+
+        return (
+          <div aria-hidden="true" className="fixed inset-0 z-[9990] pointer-events-none overflow-hidden">
+            {gridBoxes.map((gb) => {
+              let curX = gb.hostR.left + gb.padL;
+              return (
+                <React.Fragment key={gb.key}>
+                  <div
+                    style={{
+                      top: gb.hostR.top,
+                      left: gb.hostR.left,
+                      width: gb.hostR.width,
+                      height: gb.hostR.height,
+                    }}
+                    className={`fixed border border-dashed ${
+                      gb.isGrid ? 'border-rose-500/70' : 'border-indigo-500/60'
+                    }`}
+                  >
+                    <span
+                      className={`absolute -top-4 left-0 px-1.5 py-0.5 rounded text-[9px] font-mono text-white leading-none ${
+                        gb.isGrid ? 'bg-rose-500/90' : 'bg-indigo-500/90'
+                      }`}
+                    >
+                      {gb.label}
+                    </span>
+                  </div>
+                  {gb.colTracks.map((tw, ci) => {
+                    const left = curX;
+                    curX += tw + gb.colGap;
+                    return (
+                      <div
+                        key={`${gb.key}-c-${ci}`}
+                        style={{
+                          top: gb.hostR.top + gb.padT,
+                          left,
+                          width: tw,
+                          height: Math.max(4, gb.hostR.height - gb.padT * 2),
+                        }}
+                        className="fixed bg-rose-500/[0.08] border-x border-rose-500/25"
+                      />
+                    );
+                  })}
+                </React.Fragment>
+              );
+            })}
           </div>
         );
       })()}
@@ -2036,71 +2108,107 @@ export default function VisualEditorOverlay({
         );
       })}
 
-      {!isStandby && auditMode && (
-        <div
-          data-visual-editor-ui="true"
-          className="fixed top-20 right-4 z-[9998] w-[290px] max-h-[65vh] flex flex-col rounded-2xl bg-white/95 backdrop-blur-xl border border-slate-900/10 p-3.5 shadow-2xl pointer-events-auto"
-        >
-          <div className="flex items-center justify-between mb-2.5">
-            <div className="flex items-center gap-2">
-              <span className="text-[12.5px] font-bold text-slate-900">A11y Audit</span>
-              <span className="px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[10.5px] font-bold">
-                {auditIssues.length}
-              </span>
+      {!isStandby && auditMode && (() => {
+        const contrastCnt = auditIssues.filter((i) => i.kind === 'contrast').length;
+        const altCnt = auditIssues.filter((i) => i.kind === 'alt').length;
+        const touchCnt = auditIssues.filter((i) => i.kind === 'touch').length;
+        return (
+          <div
+            data-visual-editor-ui="true"
+            className="fixed top-20 right-4 z-[9998] w-[320px] max-h-[68vh] flex flex-col rounded-2xl bg-white/95 backdrop-blur-xl border border-slate-900/10 p-4 shadow-2xl pointer-events-auto"
+          >
+            <div className="flex items-center justify-between mb-2.5">
+              <div className="flex items-center gap-2">
+                <span className="text-[13px] font-bold text-slate-900">A11y & Contrast Audit</span>
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[10.5px] font-bold">
+                  {auditIssues.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuditMode(false);
+                  setAuditIssues([]);
+                }}
+                className="w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X size={13} />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setAuditMode(false);
-                setAuditIssues([]);
-              }}
-              className="w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-            >
-              <X size={13} />
-            </button>
-          </div>
-          {auditIssues.length === 0 ? (
-            <div className="py-4 text-center text-[12px] text-emerald-600 font-medium">
-              No contrast or A11y issues found.
-            </div>
-          ) : (
-            <div className="overflow-y-auto flex flex-col gap-1.5 pr-0.5">
-              {auditIssues.map((issue, idx) => (
-                <button
-                  key={`list-${issue.id}`}
-                  type="button"
-                  onClick={() => {
-                    try {
-                      issue.el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    } catch {
-                      // ignore
-                    }
-                    setTimeout(() => forceTick((n) => n + 1), 220);
-                  }}
-                  className="w-full text-left rounded-xl border border-slate-900/10 bg-white hover:border-rose-400 hover:bg-rose-50/40 p-2.5 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center justify-between gap-2 mb-0.5">
-                    <span className="text-[11px] font-bold text-rose-600">
-                      #{idx + 1} • {issue.label}
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      &lt;{issue.tag}&gt;
-                    </span>
-                  </div>
-                  {issue.textSnippet && (
-                    <div className="text-[11px] text-slate-700 truncate" dir="auto">
-                      {issue.textSnippet}
+
+            {auditIssues.length > 0 && (
+              <div className="flex items-center gap-1.5 mb-3 flex-wrap">
+                <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-semibold">
+                  Contrast: {contrastCnt}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-semibold">
+                  Missing Alt: {altCnt}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold">
+                  Touch Target: {touchCnt}
+                </span>
+              </div>
+            )}
+
+            {auditIssues.length === 0 ? (
+              <div className="py-5 text-center text-[12px] text-emerald-600 font-medium">
+                All scanned elements pass WCAG AA contrast, alt text, and tap target checks.
+              </div>
+            ) : (
+              <div className="overflow-y-auto flex flex-col gap-2 pr-0.5">
+                {auditIssues.map((issue, idx) => (
+                  <button
+                    key={`list-${issue.id}`}
+                    type="button"
+                    onClick={() => {
+                      try {
+                        issue.el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      } catch {
+                        // ignore
+                      }
+                      setTimeout(() => forceTick((n) => n + 1), 220);
+                    }}
+                    className="w-full text-left rounded-xl border border-slate-900/10 bg-white hover:border-rose-400 hover:bg-rose-50/30 p-3 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="text-[11px] font-bold text-rose-600">
+                        #{idx + 1} • {issue.label}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-mono text-slate-500">
+                        &lt;{issue.tag}&gt;
+                      </span>
                     </div>
-                  )}
-                  <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5">
-                    {issue.selector}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+                    {issue.detail && (
+                      <div className="text-[10.5px] text-slate-500 mb-1.5">{issue.detail}</div>
+                    )}
+                    {issue.fgHex && issue.bgHex && (
+                      <div className="flex items-center gap-2 mb-1.5 text-[10px] font-mono text-slate-600">
+                        <span className="inline-flex items-center gap-1">
+                          <span style={{ backgroundColor: issue.fgHex }} className="w-3 h-3 rounded-full border border-slate-900/15" />
+                          {issue.fgHex}
+                        </span>
+                        <span className="text-slate-400">on</span>
+                        <span className="inline-flex items-center gap-1">
+                          <span style={{ backgroundColor: issue.bgHex }} className="w-3 h-3 rounded-full border border-slate-900/15" />
+                          {issue.bgHex}
+                        </span>
+                      </div>
+                    )}
+                    {issue.textSnippet && (
+                      <div className="text-[11px] text-slate-700 truncate font-medium" dir="auto">
+                        “{issue.textSnippet}”
+                      </div>
+                    )}
+                    <div className="text-[9.5px] font-mono text-slate-400 truncate mt-1">
+                      {issue.selector}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Design System & Token Extractor Panel */}
       {!isStandby && tokensOpen && extractedTokens && (

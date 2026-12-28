@@ -25,6 +25,9 @@ import {
   Palette,
   Settings,
   Send,
+  ChevronDown,
+  Loader2,
+  ArrowLeftRight,
 } from 'lucide-react';
 import VisualEditorOverlay from './VisualEditorOverlay';
 
@@ -169,6 +172,13 @@ export default function BrowserCanvasApp() {
     }
   });
   const [hoveredFrameId, setHoveredFrameId] = useState(null);
+  const [isIframeLoading, setIsIframeLoading] = useState(false);
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
+  const [sidePreviewPreset, setSidePreviewPreset] = useState(null); // null | 'mobile' | 'tablet'
+  const [capsuleProx, setCapsuleProx] = useState({ x: 0, y: 0 });
+  const [stageMouse, setStageMouse] = useState({ x: -9999, y: -9999 });
+  const capsuleWrapRef = useRef(null);
   const [agySettingsOpen, setAgySettingsOpen] = useState(false);
   const [agyStatus, setAgyStatus] = useState('');
   const [agyEnvDetected, setAgyEnvDetected] = useState(null);
@@ -289,6 +299,7 @@ export default function BrowserCanvasApp() {
 
   const navigateActiveFrameTo = (href) => {
     if (!href || !activeFrameId) return;
+    setIsIframeLoading(true);
     addToUrlHistory(href);
     setFrameUrlInput(href);
     setFrames((prev) =>
@@ -355,6 +366,7 @@ export default function BrowserCanvasApp() {
   const enterFrameWithMotion = (id) => {
     if (enteringFrameId) return;
     setEnteringFrameId(id);
+    setIsIframeLoading(true);
     setTimeout(() => {
       setActiveFrameId(id);
       setIframeZoom(1);
@@ -365,10 +377,14 @@ export default function BrowserCanvasApp() {
   const exitFrameWithMotion = () => {
     if (exitingFrame) return;
     setExitingFrame(true);
+    setPresetMenuOpen(false);
+    setZoomMenuOpen(false);
+    setSidePreviewPreset(null);
     setTimeout(() => {
       setActiveFrameId(null);
       setIframeRoot(null);
       setHasSameOriginDom(false);
+      setIsIframeLoading(false);
       setExitingFrame(false);
     }, 200);
   };
@@ -649,6 +665,7 @@ export default function BrowserCanvasApp() {
   };
 
   const handleIframeLoad = () => {
+    setIsIframeLoading(false);
     try {
       const doc = iframeRef.current?.contentDocument;
       if (doc?.body) {
@@ -796,7 +813,26 @@ export default function BrowserCanvasApp() {
   return (
     <div
       onMouseDown={!activeFrame ? handleCanvasMouseDown : undefined}
-      onMouseMove={!activeFrame && frames.length > 0 ? (e) => setMousePos({ x: e.clientX, y: e.clientY }) : undefined}
+      onMouseMove={(e) => {
+        if (!activeFrame && frames.length > 0) setMousePos({ x: e.clientX, y: e.clientY });
+        if (activeFrame) setStageMouse({ x: e.clientX, y: e.clientY });
+        if (capsuleWrapRef.current) {
+          const cr = capsuleWrapRef.current.getBoundingClientRect();
+          const cx = cr.left + cr.width / 2;
+          const cy = cr.top + cr.height / 2;
+          const dx = e.clientX - cx;
+          const dy = e.clientY - cy;
+          const dist = Math.hypot(dx, dy);
+          if (dist < cr.width / 2 + 120) {
+            setCapsuleProx({
+              x: Math.max(-1.8, Math.min(1.8, dx * 0.008)),
+              y: Math.max(-1.5, Math.min(1.5, dy * 0.012)),
+            });
+          } else if (capsuleProx.x !== 0 || capsuleProx.y !== 0) {
+            setCapsuleProx({ x: 0, y: 0 });
+          }
+        }
+      }}
       onWheel={!activeFrame ? handleWheel : undefined}
       style={{
         backgroundColor: '#f3f5f8',
@@ -849,14 +885,15 @@ export default function BrowserCanvasApp() {
           isCenteredEmpty ? 'top-[37%] -translate-y-1/2' : 'top-3 translate-y-0'
         }`}
       >
-        <div className="relative pointer-events-auto flex flex-col items-center">
+        <div ref={capsuleWrapRef} className="relative pointer-events-auto flex flex-col items-center">
           <header
             key={activeFrame ? 'frame-capsule' : 'canvas-capsule'}
             style={{
               boxShadow: capsuleShadow,
+              transform: `translate3d(${capsuleProx.x}px, ${capsuleProx.y}px, 0)`,
             }}
             className={`visuai-capsule-in relative z-20 inline-flex flex-col max-w-[96vw] rounded-[24px] bg-white/95 backdrop-blur-xl border border-slate-900/10 transition-[transform,opacity,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              activeFrame ? 'px-2.5 py-1.5' : 'p-1.5 pl-4'
+              activeFrame ? 'p-1.5 pl-2.5' : 'p-1.5 pl-4'
             } ${
               isAnyEntering || exitingFrame ? '-translate-y-6 opacity-0' : 'translate-y-0 opacity-100'
             }`}
@@ -883,6 +920,7 @@ export default function BrowserCanvasApp() {
                       const idx = activeFrame.historyIndex ?? 0;
                       if (idx > 0 && Array.isArray(activeFrame.history)) {
                         const prevUrl = activeFrame.history[idx - 1];
+                        setIsIframeLoading(true);
                         setFrames((prev) =>
                           prev.map((f) =>
                             f.id === activeFrame.id
@@ -915,6 +953,7 @@ export default function BrowserCanvasApp() {
                       const idx = activeFrame.historyIndex ?? 0;
                       if (Array.isArray(activeFrame.history) && idx < activeFrame.history.length - 1) {
                         const nextUrl = activeFrame.history[idx + 1];
+                        setIsIframeLoading(true);
                         setFrames((prev) =>
                           prev.map((f) =>
                             f.id === activeFrame.id
@@ -944,7 +983,10 @@ export default function BrowserCanvasApp() {
                   <TipBtn
                     tooltip="Reload"
                     onClick={() => {
-                      if (iframeRef.current) iframeRef.current.src = getIframeSrc(activeFrame.url);
+                      if (iframeRef.current) {
+                        setIsIframeLoading(true);
+                        iframeRef.current.src = getIframeSrc(activeFrame.url);
+                      }
                     }}
                     className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 cursor-pointer"
                   >
@@ -953,7 +995,7 @@ export default function BrowserCanvasApp() {
                 </div>
 
                 <form
-                  className="w-[220px] sm:w-[300px] h-8 rounded-full bg-slate-900/5 flex items-center pl-3.5 pr-1 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/30 transition-all"
+                  className="relative overflow-hidden w-[210px] sm:w-[270px] h-8 rounded-full bg-slate-900/5 flex items-center pl-3.5 pr-1 gap-1 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/30 transition-all"
                   onSubmit={(e) => {
                     e.preventDefault();
                     const nextUrl = normalizeUrl(frameUrlInput);
@@ -961,11 +1003,14 @@ export default function BrowserCanvasApp() {
                     navigateActiveFrameTo(nextUrl);
                   }}
                 >
+                  {isIframeLoading && (
+                    <Loader2 size={12} className="animate-spin text-blue-600 shrink-0" />
+                  )}
                   <input
                     type="text"
                     value={frameUrlInput}
                     onChange={(e) => setFrameUrlInput(e.target.value)}
-                    className="flex-1 h-7 bg-transparent text-[12.5px] text-slate-900 outline-none"
+                    className="flex-1 min-w-0 h-7 bg-transparent text-[12.5px] text-slate-900 outline-none"
                   />
                   <TipBtn
                     tooltip={historyMenuOpen ? 'Close History' : 'URL History'}
@@ -978,66 +1023,105 @@ export default function BrowserCanvasApp() {
                   >
                     {historyMenuOpen ? <X size={13} /> : <History size={13} />}
                   </TipBtn>
+                  {isIframeLoading && (
+                    <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-blue-100 overflow-hidden">
+                      <div className="h-full w-1/2 bg-gradient-to-r from-blue-500 via-sky-400 to-blue-600 animate-pulse rounded-full" />
+                    </div>
+                  )}
                 </form>
 
                 <div className="flex items-center gap-1">
-                  <TipBtn
-                    tooltip="Mobile (390×844)"
-                    onClick={() => applyFramePreset(390, 844, 'mobile')}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                      activeFrame.width === 390 && activeFrame.height === 844
-                        ? 'bg-slate-900/10 text-slate-900'
-                        : 'text-slate-600 hover:bg-slate-900/5'
-                    }`}
-                  >
-                    <Smartphone size={15} />
-                  </TipBtn>
-                  <TipBtn
-                    tooltip="Tablet (768×1024)"
-                    onClick={() => applyFramePreset(768, 1024, 'tablet')}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                      activeFrame.width === 768 && activeFrame.height === 1024
-                        ? 'bg-slate-900/10 text-slate-900'
-                        : 'text-slate-600 hover:bg-slate-900/5'
-                    }`}
-                  >
-                    <Tablet size={15} />
-                  </TipBtn>
-                  <TipBtn
-                    tooltip="Desktop (1280×800)"
-                    onClick={() => applyFramePreset(1280, 800, 'desktop')}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                      activeFrame.width === 1280 && activeFrame.height === 800
-                        ? 'bg-slate-900/10 text-slate-900'
-                        : 'text-slate-600 hover:bg-slate-900/5'
-                    }`}
-                  >
-                    <Monitor size={15} />
-                  </TipBtn>
+                  {/* Viewport Preset Dropdown */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPresetMenuOpen((v) => !v);
+                        setZoomMenuOpen(false);
+                      }}
+                      className="h-8 px-2.5 rounded-full bg-slate-900/5 hover:bg-slate-900/10 text-slate-700 inline-flex items-center gap-1.5 text-[11.5px] font-semibold cursor-pointer transition-colors"
+                      title="Viewport Preset"
+                    >
+                      {activeFrame.variant === 'mobile' ? (
+                        <Smartphone size={13} />
+                      ) : activeFrame.variant === 'tablet' ? (
+                        <Tablet size={13} />
+                      ) : (
+                        <Monitor size={13} />
+                      )}
+                      <span className="capitalize">{activeFrame.variant || 'universal'}</span>
+                      <ChevronDown size={12} className="text-slate-400" />
+                    </button>
+                    {presetMenuOpen && (
+                      <div className="absolute top-full left-0 mt-1.5 w-44 rounded-2xl bg-white border border-slate-900/10 shadow-xl p-1.5 z-[80] flex flex-col gap-0.5">
+                        {[
+                          { label: 'Mobile', sub: '390×844', w: 390, h: 844, variant: 'mobile', icon: Smartphone },
+                          { label: 'Tablet', sub: '768×1024', w: 768, h: 1024, variant: 'tablet', icon: Tablet },
+                          { label: 'Desktop', sub: '1280×800', w: 1280, h: 800, variant: 'desktop', icon: Monitor },
+                          { label: 'Universal', sub: '1120×700', w: 1120, h: 700, variant: 'universal', icon: Monitor },
+                        ].map((p) => {
+                          const Icon = p.icon;
+                          const isCur = activeFrame.width === p.w && activeFrame.height === p.h;
+                          return (
+                            <button
+                              key={p.variant}
+                              type="button"
+                              onClick={() => {
+                                applyFramePreset(p.w, p.h, p.variant);
+                                setPresetMenuOpen(false);
+                              }}
+                              className={`w-full px-2.5 py-1.5 rounded-xl text-left flex items-center justify-between text-[12px] cursor-pointer transition-colors ${
+                                isCur ? 'bg-blue-50 text-blue-600 font-semibold' : 'text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <Icon size={13} />
+                                {p.label}
+                              </span>
+                              <span className="font-mono text-[10px] text-slate-400">{p.sub}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
 
-                  <div className="w-px h-4 bg-slate-900/10 mx-1" />
-
-                  <TipBtn
-                    tooltip="Zoom Out"
-                    onClick={() => setIframeZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer"
-                  >
-                    <ZoomOut size={15} />
-                  </TipBtn>
-                  <TipBtn
-                    tooltip="Reset Zoom"
-                    onClick={() => setIframeZoom(1)}
-                    className="px-1.5 h-8 rounded-full flex items-center justify-center text-[11px] font-mono text-slate-600 hover:bg-slate-900/5 cursor-pointer"
-                  >
-                    {Math.round(iframeZoom * 100)}%
-                  </TipBtn>
-                  <TipBtn
-                    tooltip="Zoom In"
-                    onClick={() => setIframeZoom((z) => Math.min(2, Number((z + 0.1).toFixed(2))))}
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 cursor-pointer"
-                  >
-                    <ZoomIn size={15} />
-                  </TipBtn>
+                  {/* Zoom Dropdown */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setZoomMenuOpen((v) => !v);
+                        setPresetMenuOpen(false);
+                      }}
+                      className="h-8 px-2.5 rounded-full bg-slate-900/5 hover:bg-slate-900/10 text-slate-700 inline-flex items-center gap-1 text-[11px] font-mono font-semibold cursor-pointer transition-colors"
+                      title="Frame Zoom"
+                    >
+                      <span>{Math.round(iframeZoom * 100)}%</span>
+                      <ChevronDown size={12} className="text-slate-400" />
+                    </button>
+                    {zoomMenuOpen && (
+                      <div className="absolute top-full left-0 mt-1.5 w-28 rounded-2xl bg-white border border-slate-900/10 shadow-xl p-1.5 z-[80] flex flex-col gap-0.5">
+                        {[0.5, 0.75, 1, 1.25, 1.5, 2].map((z) => (
+                          <button
+                            key={z}
+                            type="button"
+                            onClick={() => {
+                              setIframeZoom(z);
+                              setZoomMenuOpen(false);
+                            }}
+                            className={`w-full px-2.5 py-1.5 rounded-xl text-left font-mono text-[11.5px] cursor-pointer transition-colors ${
+                              Math.abs(iframeZoom - z) < 0.01
+                                ? 'bg-blue-50 text-blue-600 font-semibold'
+                                : 'text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {Math.round(z * 100)}%
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
                   <div className="w-px h-4 bg-slate-900/10 mx-1" />
 
@@ -1297,7 +1381,7 @@ export default function BrowserCanvasApp() {
 
       {activeFrame ? (
         <>
-          {/* Centered Resizable Frame Stage with Name Above */}
+          {/* Centered Resizable Frame Stage + Side-by-Side Mobile/Tablet Companion */}
           <div
             className={`pt-16 flex-1 w-full flex flex-col items-center justify-center p-4 overflow-hidden ${
               exitingFrame ? 'visuai-frame-exit' : 'visuai-frame-enter'
@@ -1311,62 +1395,203 @@ export default function BrowserCanvasApp() {
               >
                 {activeFrame.width} × {activeFrame.height}
               </span>
+              <div className="inline-flex items-center gap-1 ml-2 bg-white/90 border border-slate-900/10 rounded-full p-0.5 shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => setSidePreviewPreset((p) => (p === 'mobile' ? null : 'mobile'))}
+                  className={`h-6 px-2 rounded-full inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                    sidePreviewPreset === 'mobile'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Smartphone size={11} />
+                  <span>+ Mobile</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidePreviewPreset((p) => (p === 'tablet' ? null : 'tablet'))}
+                  className={`h-6 px-2 rounded-full inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                    sidePreviewPreset === 'tablet'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Tablet size={11} />
+                  <span>+ Tablet</span>
+                </button>
+              </div>
             </div>
 
-            <div
-              ref={stageBoxRef}
-              style={{
-                width: fw,
-                height: fh,
-                borderRadius: 10,
-                boxShadow:
-                  '0 4px 12px rgba(15,23,42,0.05), 0 16px 40px rgba(15,23,42,0.09)',
-              }}
-              className="relative bg-white border border-slate-900/10 transition-[width,height] duration-200 ease-out"
-            >
-              <div className="relative w-full h-full overflow-hidden rounded-[10px]">
-                <iframe
-                  ref={iframeRef}
-                  src={getIframeSrc(activeFrame.loadedUrl || activeFrame.url)}
-                  onLoad={handleIframeLoad}
-                  title={activeFrame.title}
-                  style={{
-                    width: `${100 / iframeZoom}%`,
-                    height: `${100 / iframeZoom}%`,
-                    transform: `scale(${iframeZoom})`,
-                    transformOrigin: '0 0',
-                  }}
-                  className="border-0 bg-white"
-                />
-                <div
-                  ref={stageOverlayRef}
-                  data-ve-stage-overlay="true"
-                  className={`absolute inset-0 ${
-                    !hasSameOriginDom && isCommentActive ? 'pointer-events-auto' : 'pointer-events-none'
-                  }`}
-                />
-              </div>
+            <div className="flex items-center justify-center gap-6 max-w-full">
+              {(() => {
+                const sbRect = stageBoxRef.current?.getBoundingClientRect();
+                const stageHandles = [
+                  {
+                    axis: 'w',
+                    cx: sbRect ? sbRect.left - 20 : -9999,
+                    cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
+                    posClass: 'top-1/2 -left-5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
+                    pillClass: 'w-2 h-11 rounded-full',
+                    title: 'Drag to resize width',
+                  },
+                  {
+                    axis: 'e',
+                    cx: sbRect ? sbRect.right + 20 : -9999,
+                    cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
+                    posClass: 'top-1/2 -right-5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
+                    pillClass: 'w-2 h-11 rounded-full',
+                    title: 'Drag to resize width',
+                  },
+                  {
+                    axis: 's',
+                    cx: sbRect ? sbRect.left + sbRect.width / 2 : -9999,
+                    cy: sbRect ? sbRect.bottom + 20 : -9999,
+                    posClass: '-bottom-5 left-1/2 -translate-x-1/2 w-14 h-5 cursor-ns-resize',
+                    pillClass: 'w-11 h-2 rounded-full',
+                    title: 'Drag to resize height',
+                  },
+                  {
+                    axis: 'se',
+                    cx: sbRect ? sbRect.right + 18 : -9999,
+                    cy: sbRect ? sbRect.bottom + 18 : -9999,
+                    posClass: '-bottom-5 -right-5 w-6 h-6 cursor-nwse-resize',
+                    pillClass: 'w-3 h-3 rounded-full',
+                    title: 'Drag to resize',
+                  },
+                ];
+                return (
+                  <div
+                    ref={stageBoxRef}
+                    style={{
+                      width: sidePreviewPreset
+                        ? Math.min(fw, Math.max(360, window.innerWidth - (sidePreviewPreset === 'mobile' ? 420 : 540)))
+                        : fw,
+                      height: fh,
+                      borderRadius: 10,
+                      boxShadow:
+                        '0 1px 2px rgba(15,23,42,0.03), 0 4px 8px rgba(15,23,42,0.04), 0 12px 24px rgba(15,23,42,0.06), 0 28px 56px rgba(15,23,42,0.09), 0 48px 96px rgba(15,23,42,0.08)',
+                    }}
+                    className="relative bg-white border border-slate-900/[0.06] transition-[width,height] duration-200 ease-out shrink-0"
+                  >
+                    <div className="relative w-full h-full overflow-hidden rounded-[10px]">
+                      <iframe
+                        ref={iframeRef}
+                        src={getIframeSrc(activeFrame.loadedUrl || activeFrame.url)}
+                        onLoad={handleIframeLoad}
+                        title={activeFrame.title}
+                        style={{
+                          width: `${100 / iframeZoom}%`,
+                          height: `${100 / iframeZoom}%`,
+                          transform: `scale(${iframeZoom})`,
+                          transformOrigin: '0 0',
+                        }}
+                        className="border-0 bg-white"
+                      />
+                      <div
+                        ref={stageOverlayRef}
+                        data-ve-stage-overlay="true"
+                        className={`absolute inset-0 ${
+                          !hasSameOriginDom && isCommentActive ? 'pointer-events-auto' : 'pointer-events-none'
+                        }`}
+                      />
+                    </div>
 
-              <div
-                onMouseDown={(e) => startStageResize(e, 'w')}
-                title="Drag to resize width"
-                className="absolute top-1/2 -left-4 -translate-y-1/2 w-2 h-11 rounded-full bg-white border-2 border-blue-600 shadow cursor-ew-resize hover:scale-110 transition-transform"
-              />
-              <div
-                onMouseDown={(e) => startStageResize(e, 'e')}
-                title="Drag to resize width"
-                className="absolute top-1/2 -right-4 -translate-y-1/2 w-2 h-11 rounded-full bg-white border-2 border-blue-600 shadow cursor-ew-resize hover:scale-110 transition-transform"
-              />
-              <div
-                onMouseDown={(e) => startStageResize(e, 's')}
-                title="Drag to resize height"
-                className="absolute -bottom-4 left-1/2 -translate-x-1/2 w-11 h-2 rounded-full bg-white border-2 border-blue-600 shadow cursor-ns-resize hover:scale-110 transition-transform"
-              />
-              <div
-                onMouseDown={(e) => startStageResize(e, 'se')}
-                title="Drag to resize"
-                className="absolute -bottom-4 -right-4 w-3 h-3 rounded-full bg-white border-2 border-blue-600 shadow cursor-nwse-resize hover:scale-125 transition-transform"
-              />
+                    {stageHandles.map((h) => {
+                      const dx = stageMouse.x - h.cx;
+                      const dy = stageMouse.y - h.cy;
+                      const dist = Math.hypot(dx, dy);
+                      const isNear = dist < 56;
+                      const prox = isNear ? Math.max(0, 1 - dist / 56) : 0;
+                      const pullX = isNear ? Math.round(dx * 0.16) : 0;
+                      const pullY = isNear ? Math.round(dy * 0.16) : 0;
+                      return (
+                        <div
+                          key={h.axis}
+                          onMouseDown={(e) => startStageResize(e, h.axis)}
+                          title={h.title}
+                          style={{
+                            opacity: isNear ? Math.min(1, 0.35 + prox * 0.65) : 0,
+                            transform: isNear
+                              ? `translate(${pullX}px, ${pullY}px) scale(${1 + prox * 0.15})`
+                              : 'scale(0.65)',
+                            pointerEvents: isNear ? 'auto' : 'none',
+                          }}
+                          className={`absolute ${h.posClass} flex items-center justify-center transition-[opacity,transform] duration-150 ease-out`}
+                        >
+                          <span
+                            className={`${h.pillClass} bg-white border-2 border-blue-600 shadow-md block`}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              {/* Side-by-Side Companion Mobile/Tablet Frame with Switch */}
+              {sidePreviewPreset && (() => {
+                const isMob = sidePreviewPreset === 'mobile';
+                const compW = isMob ? 340 : 440;
+                const compRealW = isMob ? 390 : 768;
+                const compRealH = isMob ? 844 : 1024;
+                const compScale = compW / compRealW;
+                return (
+                  <div className="flex flex-col items-center shrink-0">
+                    <div className="mb-1.5 flex items-center gap-2 text-[11px]">
+                      <span className="font-semibold text-slate-700 capitalize">
+                        {sidePreviewPreset} ({compRealW}×{compRealH})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const prevW = activeFrame.width;
+                          const prevH = activeFrame.height;
+                          const prevVar = activeFrame.variant || 'universal';
+                          applyFramePreset(compRealW, compRealH, sidePreviewPreset);
+                          setSidePreviewPreset(prevVar === 'mobile' ? 'mobile' : prevVar === 'tablet' ? 'tablet' : isMob ? 'tablet' : 'mobile');
+                          void prevW;
+                          void prevH;
+                        }}
+                        className="h-5 px-2 rounded-full bg-blue-600 hover:bg-blue-500 text-white inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer shadow-sm"
+                        title="Switch active editor to this viewport"
+                      >
+                        <ArrowLeftRight size={10} />
+                        <span>Switch</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSidePreviewPreset(null)}
+                        className="w-5 h-5 rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-700 flex items-center justify-center cursor-pointer"
+                      >
+                        <X size={11} />
+                      </button>
+                    </div>
+                    <div
+                      style={{
+                        width: compW,
+                        height: fh,
+                        borderRadius: 10,
+                        boxShadow:
+                          '0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.07), 0 24px 48px rgba(15,23,42,0.08)',
+                      }}
+                      className="relative bg-white border border-slate-900/[0.06] overflow-hidden"
+                    >
+                      <iframe
+                        src={getIframeSrc(activeFrame.loadedUrl || activeFrame.url)}
+                        title={`${activeFrame.title}-${sidePreviewPreset}`}
+                        style={{
+                          width: compRealW,
+                          height: Math.round(fh / compScale),
+                          transform: `scale(${compScale})`,
+                          transformOrigin: '0 0',
+                        }}
+                        className="border-0 bg-white"
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
