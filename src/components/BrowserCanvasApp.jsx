@@ -23,11 +23,11 @@ import {
   Palette,
   Settings,
   Send,
-  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Loader2,
   Search,
   StickyNote,
-  Tag,
 } from 'lucide-react';
 import VisualEditorOverlay from './VisualEditorOverlay';
 
@@ -37,8 +37,6 @@ const SCREEN_DEFS = [
   { variant: 'tablet', label: 'Tablet', width: 768, height: 700, icon: Tablet },
   { variant: 'mobile', label: 'Mobile', width: 390, height: 700, icon: Smartphone },
 ];
-
-const CATEGORIES = ['All', 'Landing', 'App', 'Dashboard', 'Docs', 'Other'];
 
 function normalizeUrl(raw) {
   const trimmed = (raw || '').trim();
@@ -101,9 +99,8 @@ export default function BrowserCanvasApp() {
   const [urlInput, setUrlInput] = useState('');
   const [frameUrlInput, setFrameUrlInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
 
-  // Stage multi-screen state (fixed 4 toggleable viewports: wide, desktop, tablet, mobile)
+  // Stage multi-screen state (1:1 real size, fixed 4 toggleable viewports: wide, desktop, tablet, mobile)
   const [visibleScreens, setVisibleScreens] = useState(['desktop']);
   const [focusedVariant, setFocusedVariant] = useState('desktop');
   const [screenSizes, setScreenSizes] = useState({
@@ -112,9 +109,7 @@ export default function BrowserCanvasApp() {
     tablet: { width: 768, height: 700 },
     mobile: { width: 390, height: 700 },
   });
-  const [stageScale, setStageScale] = useState(0.85);
-  const [stagePan, setStagePan] = useState({ x: 0, y: 0 });
-  const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
+  const [editingSize, setEditingSize] = useState(null); // { variant, w, h } | null
 
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
   const [urlHistory, setUrlHistory] = useState(() => {
@@ -309,8 +304,6 @@ export default function BrowserCanvasApp() {
       tablet: { width: 768, height: 700 },
       mobile: { width: 390, height: 700 },
     });
-    setStageScale(0.85);
-    setStagePan({ x: 0, y: 0 });
     setTimeout(() => {
       setActiveLinkId(id);
       setEnteringId(null);
@@ -320,7 +313,7 @@ export default function BrowserCanvasApp() {
   const exitStageWithMotion = () => {
     if (exitingStage) return;
     setExitingStage(true);
-    setZoomMenuOpen(false);
+    setEditingSize(null);
     setTimeout(() => {
       setActiveLinkId(null);
       setIframeRoot(null);
@@ -330,15 +323,39 @@ export default function BrowserCanvasApp() {
     }, 200);
   };
 
+  const orderedVisibleVariants = SCREEN_DEFS.map((d) => d.variant).filter((v) =>
+    visibleScreens.includes(v)
+  );
+
+  const focusScreen = (variant) => {
+    if (variant === focusedVariant) return;
+    setFocusedVariant(variant);
+    setIframeRoot(null);
+    setIsIframeLoading(true);
+    setTimeout(() => {
+      stageBoxRefs.current[variant]?.scrollIntoView({
+        behavior: 'smooth',
+        inline: 'center',
+        block: 'nearest',
+      });
+    }, 40);
+  };
+
+  const stepFocusedScreen = (dir) => {
+    const list = orderedVisibleVariants;
+    if (list.length <= 1) return;
+    const idx = list.indexOf(focusedVariant);
+    const nextIdx = (idx + dir + list.length) % list.length;
+    focusScreen(list[nextIdx]);
+  };
+
   const toggleScreen = (variant) => {
     if (visibleScreens.includes(variant)) {
       if (visibleScreens.length <= 1) return; // keep at least 1 screen open
       const next = visibleScreens.filter((v) => v !== variant);
       setVisibleScreens(next);
       if (focusedVariant === variant) {
-        setFocusedVariant(next[0]);
-        setIframeRoot(null);
-        setIsIframeLoading(true);
+        focusScreen(next[0]);
       }
     } else {
       // Match initial height of the currently focused screen
@@ -349,14 +366,14 @@ export default function BrowserCanvasApp() {
         [variant]: { width: prev[variant]?.width || def.width, height: curH },
       }));
       setVisibleScreens((prev) => [...prev, variant]);
+      setTimeout(() => {
+        stageBoxRefs.current[variant]?.scrollIntoView({
+          behavior: 'smooth',
+          inline: 'center',
+          block: 'nearest',
+        });
+      }, 60);
     }
-  };
-
-  const focusScreen = (variant) => {
-    if (variant === focusedVariant) return;
-    setFocusedVariant(variant);
-    setIframeRoot(null);
-    setIsIframeLoading(true);
   };
 
   const handleIframeLoad = () => {
@@ -386,8 +403,8 @@ export default function BrowserCanvasApp() {
     const startY = e.clientY;
     const init = screenSizes[variant];
     const onMove = (ev) => {
-      const dx = (ev.clientX - startX) / stageScale;
-      const dy = (ev.clientY - startY) / stageScale;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
       setScreenSizes((prev) => {
         let nextW = prev[variant].width;
         let nextH = prev[variant].height;
@@ -440,15 +457,13 @@ export default function BrowserCanvasApp() {
       : '0 2px 4px rgba(15,23,42,0.04), 0 8px 16px rgba(15,23,42,0.06), 0 20px 40px rgba(15,23,42,0.10)';
 
   const filteredLinks = links.filter((l) => {
-    const matchesCat = selectedCategory === 'All' || (l.category || 'Other') === selectedCategory;
     const q = searchQuery.trim().toLowerCase();
-    const matchesQ =
+    return (
       !q ||
       l.title.toLowerCase().includes(q) ||
       l.url.toLowerCase().includes(q) ||
-      (l.note || '').toLowerCase().includes(q) ||
-      (l.category || '').toLowerCase().includes(q);
-    return matchesCat && matchesQ;
+      (l.note || '').toLowerCase().includes(q)
+    );
   });
 
   const focusedSize = screenSizes[focusedVariant] || { width: 1280, height: 700 };
@@ -464,10 +479,10 @@ export default function BrowserCanvasApp() {
           const dx = e.clientX - cx;
           const dy = e.clientY - cy;
           const dist = Math.hypot(dx, dy);
-          if (dist < cr.width / 2 + 120) {
+          if (dist < cr.width / 2 + 160) {
             setCapsuleProx({
-              x: Math.max(-1.8, Math.min(1.8, dx * 0.008)),
-              y: Math.max(-1.5, Math.min(1.5, dy * 0.012)),
+              x: Math.max(-3.5, Math.min(3.5, dx * 0.015)),
+              y: Math.max(-2.5, Math.min(2.5, dy * 0.02)),
             });
           } else if (capsuleProx.x !== 0 || capsuleProx.y !== 0) {
             setCapsuleProx({ x: 0, y: 0 });
@@ -851,89 +866,103 @@ export default function BrowserCanvasApp() {
                 </div>
               )}
             </div>
-          </header>
-
-          {/* Secondary Smaller Capsule below Main Capsule (Stage Mode: Link Title, Size, 4 Viewport Toggles, Zoom) */}
-          {activeLink && !exitingStage && (
-            <div
-              style={{
-                boxShadow:
-                  '0 2px 4px rgba(15,23,42,0.03), 0 8px 18px rgba(15,23,42,0.07)',
-              }}
-              className="visuai-capsule-in mt-2.5 z-10 inline-flex items-center gap-2 rounded-full bg-white/95 backdrop-blur-xl border border-slate-900/10 px-3 py-1 text-[11.5px]"
-            >
-              <span className="font-semibold text-slate-800 max-w-[160px] truncate">
-                {activeLink.title}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-slate-900/5 font-mono text-[10.5px] text-slate-600">
-                {focusedSize.width}×{focusedSize.height}
-              </span>
-
-              <div className="w-px h-3.5 bg-slate-900/10 mx-0.5" />
-
-              {/* 4 Fixed On/Off Screen Toggles */}
-              <div className="inline-flex items-center gap-0.5">
-                {SCREEN_DEFS.map((sd) => {
-                  const Icon = sd.icon;
-                  const isOn = visibleScreens.includes(sd.variant);
-                  const isFocus = focusedVariant === sd.variant;
-                  return (
-                    <button
-                      key={sd.variant}
-                      type="button"
-                      onClick={() => toggleScreen(sd.variant)}
-                      title={`Toggle ${sd.label} (${sd.width}px)`}
-                      className={`h-6 px-2 rounded-full inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
-                        isFocus
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : isOn
-                            ? 'bg-slate-900/10 text-slate-900'
-                            : 'text-slate-500 hover:bg-slate-900/5 hover:text-slate-800'
-                      }`}
-                    >
-                      <Icon size={11} />
-                      <span>{sd.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="w-px h-3.5 bg-slate-900/10 mx-0.5" />
-
-              {/* Zoom Dropdown */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setZoomMenuOpen((v) => !v)}
-                  className="h-6 px-2 rounded-full bg-slate-900/5 hover:bg-slate-900/10 text-slate-700 inline-flex items-center gap-1 text-[10.5px] font-mono font-semibold cursor-pointer"
+            {/* Merged Secondary Controls Row inside Main Top Capsule (Left/Right Screen Focus, 4 Screen Toggles, Editable Size) */}
+            {activeLink && !exitingStage && (
+              <div className="mt-1.5 pt-1.5 border-t border-slate-900/[0.06] flex items-center justify-between gap-2 px-1 text-[11px]">
+                <TipBtn
+                  tooltip="Previous Screen"
+                  disabled={orderedVisibleVariants.length <= 1}
+                  onClick={() => stepFocusedScreen(-1)}
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 disabled:opacity-30 cursor-pointer"
                 >
-                  <span>{Math.round(stageScale * 100)}%</span>
-                  <ChevronDown size={11} className="text-slate-400" />
-                </button>
-                {zoomMenuOpen && (
-                  <div className="absolute top-full right-0 mt-1.5 w-24 rounded-2xl bg-white border border-slate-900/10 shadow-xl p-1.5 z-[80] flex flex-col gap-0.5">
-                    {[0.5, 0.75, 0.85, 1, 1.25].map((z) => (
+                  <ChevronLeft size={14} />
+                </TipBtn>
+
+                <div className="flex items-center gap-1.5 flex-wrap justify-center">
+                  {editingSize?.variant === focusedVariant ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const w = Math.max(280, Math.min(2400, Number(editingSize.w) || focusedSize.width));
+                        const h = Math.max(300, Math.min(2400, Number(editingSize.h) || focusedSize.height));
+                        setScreenSizes((prev) => ({ ...prev, [focusedVariant]: { width: w, height: h } }));
+                        setEditingSize(null);
+                      }}
+                      className="inline-flex items-center gap-1 bg-slate-100 rounded-full px-2 py-0.5"
+                    >
+                      <input
+                        autoFocus
+                        type="number"
+                        value={editingSize.w}
+                        onChange={(e) => setEditingSize((s) => ({ ...s, w: e.target.value }))}
+                        onKeyDown={(e) => e.key === 'Escape' && setEditingSize(null)}
+                        className="w-12 bg-white rounded px-1 text-center font-mono text-[10.5px] outline-none border border-blue-400"
+                      />
+                      <span className="text-slate-400">×</span>
+                      <input
+                        type="number"
+                        value={editingSize.h}
+                        onChange={(e) => setEditingSize((s) => ({ ...s, h: e.target.value }))}
+                        onKeyDown={(e) => e.key === 'Escape' && setEditingSize(null)}
+                        className="w-12 bg-white rounded px-1 text-center font-mono text-[10.5px] outline-none border border-blue-400"
+                      />
+                      <button type="submit" className="hidden" />
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onDoubleClick={() =>
+                        setEditingSize({
+                          variant: focusedVariant,
+                          w: String(focusedSize.width),
+                          h: String(focusedSize.height),
+                        })
+                      }
+                      title="Double-click to edit width × height"
+                      className="px-2 py-0.5 rounded-full bg-slate-900/5 hover:bg-slate-900/10 font-mono text-[10.5px] text-slate-600 cursor-text"
+                    >
+                      {focusedSize.width}×{focusedSize.height}
+                    </button>
+                  )}
+
+                  <div className="w-px h-3.5 bg-slate-900/10 mx-0.5" />
+
+                  {SCREEN_DEFS.map((sd) => {
+                    const Icon = sd.icon;
+                    const isOn = visibleScreens.includes(sd.variant);
+                    const isFocus = focusedVariant === sd.variant;
+                    return (
                       <button
-                        key={z}
+                        key={sd.variant}
                         type="button"
-                        onClick={() => {
-                          setStageScale(z);
-                          setZoomMenuOpen(false);
-                        }}
-                        className={`w-full px-2 py-1 rounded-xl text-left font-mono text-[11px] cursor-pointer ${
-                          Math.abs(stageScale - z) < 0.02
-                            ? 'bg-blue-50 text-blue-600 font-semibold'
-                            : 'text-slate-700 hover:bg-slate-100'
+                        onClick={() => toggleScreen(sd.variant)}
+                        title={`Toggle ${sd.label} (${sd.width}px)`}
+                        className={`h-6 px-2 rounded-full inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+                          isFocus
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : isOn
+                              ? 'bg-slate-900/10 text-slate-900'
+                              : 'text-slate-500 hover:bg-slate-900/5 hover:text-slate-800'
                         }`}
                       >
-                        {Math.round(z * 100)}%
+                        <Icon size={11} />
+                        <span>{sd.label}</span>
                       </button>
-                    ))}
-                  </div>
-                )}
+                    );
+                  })}
+                </div>
+
+                <TipBtn
+                  tooltip="Next Screen"
+                  disabled={orderedVisibleVariants.length <= 1}
+                  onClick={() => stepFocusedScreen(1)}
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-900/5 disabled:opacity-30 cursor-pointer"
+                >
+                  <ChevronRight size={14} />
+                </TipBtn>
               </div>
-            </div>
-          )}
+            )}
+          </header>
 
           {/* 3 Compact Feature Cards (Empty State Only) */}
           {isCenteredEmpty && (
@@ -978,45 +1007,18 @@ export default function BrowserCanvasApp() {
 
       {activeLink ? (
         <>
-          {/* Multi-Screen Stage (Pan/Zoom Canvas with Unscaled Labels & Handles) */}
+          {/* 1:1 Real-Size Multi-Screen Horizontal Stage (No Canvas Zoom/Pan, Sticky Screen Pills) */}
           <div
-            onWheel={(e) => {
-              if (e.ctrlKey || e.metaKey) {
-                e.preventDefault();
-                setStageScale((s) => Math.min(1.4, Math.max(0.4, Number((s - e.deltaY * 0.002).toFixed(2)))));
-              } else {
-                setStagePan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
-              }
-            }}
-            onMouseDown={(e) => {
-              if (e.target !== e.currentTarget && !e.target.dataset?.stageCanvas) return;
-              const startX = e.clientX;
-              const startY = e.clientY;
-              const initPan = { ...stagePan };
-              const onMove = (ev) => {
-                setStagePan({ x: initPan.x + (ev.clientX - startX), y: initPan.y + (ev.clientY - startY) });
-              };
-              const onUp = () => {
-                window.removeEventListener('mousemove', onMove);
-                window.removeEventListener('mouseup', onUp);
-              };
-              window.addEventListener('mousemove', onMove);
-              window.addEventListener('mouseup', onUp);
-            }}
-            className={`pt-28 flex-1 w-full flex items-center justify-center p-6 overflow-hidden cursor-grab active:cursor-grabbing ${
+            className={`pt-28 pb-10 flex-1 w-full overflow-x-auto overflow-y-auto px-8 ${
               exitingStage ? 'visuai-stage-exit' : 'visuai-stage-enter'
             }`}
           >
-            <div
-              data-stage-canvas="true"
-              style={{ transform: `translate(${stagePan.x}px, ${stagePan.y}px)` }}
-              className="flex items-start justify-center gap-8"
-            >
+            <div className="min-w-max mx-auto flex items-start justify-center gap-8">
               {SCREEN_DEFS.filter((sd) => visibleScreens.includes(sd.variant)).map((sd) => {
                 const isFocused = focusedVariant === sd.variant;
                 const logical = screenSizes[sd.variant] || { width: sd.width, height: sd.height };
-                const visW = Math.round(logical.width * stageScale);
-                const visH = Math.round(logical.height * stageScale);
+                const visW = logical.width;
+                const visH = logical.height;
                 const sbRect = stageBoxRefs.current[sd.variant]?.getBoundingClientRect();
 
                 const handles = [
@@ -1051,39 +1053,90 @@ export default function BrowserCanvasApp() {
                 ];
 
                 return (
-                  <div key={sd.variant} className="flex flex-col items-center shrink-0">
-                    {/* Fixed-Size Screen Name Capsule (stays unscaled on zoom-out, close X inside) */}
-                    <div
-                      onClick={() => !isFocused && focusScreen(sd.variant)}
-                      className={`mb-2.5 h-7 pl-3 pr-1.5 rounded-full inline-flex items-center gap-2 text-[11.5px] font-semibold transition-all shadow-sm ${
-                        isFocused
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-white border border-slate-900/10 text-slate-700 hover:border-blue-400 cursor-pointer'
-                      }`}
-                    >
-                      <span>
-                        {sd.label} • {logical.width}×{logical.height}
-                      </span>
-                      {visibleScreens.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleScreen(sd.variant);
-                          }}
-                          className={`w-4 h-4 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                            isFocused
-                              ? 'hover:bg-white/20 text-white/90'
-                              : 'hover:bg-slate-200 text-slate-400 hover:text-slate-700'
-                          }`}
-                          title={`Close ${sd.label}`}
-                        >
-                          <X size={11} />
-                        </button>
-                      )}
+                  <div
+                    key={sd.variant}
+                    style={{ width: visW }}
+                    className="flex flex-col items-start shrink-0"
+                  >
+                    {/* Horizontally Sticky Screen Label Capsule (stays visible while part of screen scrolls off-left) */}
+                    <div className="sticky left-4 z-10 mb-2.5 inline-flex items-center">
+                      <div
+                        onClick={() => !isFocused && focusScreen(sd.variant)}
+                        className={`h-7 pl-3 pr-1.5 rounded-full inline-flex items-center gap-2 text-[11.5px] font-semibold transition-all shadow-sm ${
+                          isFocused
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white border border-slate-900/10 text-slate-700 hover:border-blue-400 cursor-pointer'
+                        }`}
+                      >
+                        <span>{sd.label}</span>
+                        <span>•</span>
+                        {editingSize?.variant === sd.variant ? (
+                          <form
+                            onClick={(e) => e.stopPropagation()}
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const w = Math.max(280, Math.min(2400, Number(editingSize.w) || logical.width));
+                              const h = Math.max(300, Math.min(2400, Number(editingSize.h) || logical.height));
+                              setScreenSizes((prev) => ({ ...prev, [sd.variant]: { width: w, height: h } }));
+                              setEditingSize(null);
+                            }}
+                            className="inline-flex items-center gap-0.5 text-slate-900"
+                          >
+                            <input
+                              autoFocus
+                              type="number"
+                              value={editingSize.w}
+                              onChange={(e) => setEditingSize((s) => ({ ...s, w: e.target.value }))}
+                              onKeyDown={(e) => e.key === 'Escape' && setEditingSize(null)}
+                              className="w-11 bg-white rounded px-1 text-center font-mono text-[10.5px] outline-none"
+                            />
+                            <span>×</span>
+                            <input
+                              type="number"
+                              value={editingSize.h}
+                              onChange={(e) => setEditingSize((s) => ({ ...s, h: e.target.value }))}
+                              onKeyDown={(e) => e.key === 'Escape' && setEditingSize(null)}
+                              className="w-11 bg-white rounded px-1 text-center font-mono text-[10.5px] outline-none"
+                            />
+                            <button type="submit" className="hidden" />
+                          </form>
+                        ) : (
+                          <span
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              setEditingSize({
+                                variant: sd.variant,
+                                w: String(logical.width),
+                                h: String(logical.height),
+                              });
+                            }}
+                            title="Double-click to edit size"
+                            className="font-mono text-[10.5px] opacity-90 cursor-text"
+                          >
+                            {logical.width}×{logical.height}
+                          </span>
+                        )}
+                        {visibleScreens.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleScreen(sd.variant);
+                            }}
+                            className={`w-4 h-4 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                              isFocused
+                                ? 'hover:bg-white/20 text-white/90'
+                                : 'hover:bg-slate-200 text-slate-400 hover:text-slate-700'
+                            }`}
+                            title={`Close ${sd.label}`}
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    {/* Screen Frame Box (outer size is scaled, pushing neighbors on resize) */}
+                    {/* Screen Frame Box (1:1 real size, pushing neighbors on resize) */}
                     <div
                       ref={(el) => {
                         stageBoxRefs.current[sd.variant] = el;
@@ -1109,12 +1162,7 @@ export default function BrowserCanvasApp() {
                           src={getIframeSrc(activeLink.loadedUrl || activeLink.url)}
                           onLoad={isFocused ? handleIframeLoad : undefined}
                           title={`${activeLink.title}-${sd.variant}`}
-                          style={{
-                            width: logical.width,
-                            height: logical.height,
-                            transform: `scale(${stageScale})`,
-                            transformOrigin: 'top left',
-                          }}
+                          style={{ width: logical.width, height: logical.height }}
                           className={`border-0 bg-white ${!isFocused ? 'pointer-events-none' : ''}`}
                         />
                         {isFocused && (
@@ -1181,37 +1229,20 @@ export default function BrowserCanvasApp() {
           )}
         </>
       ) : links.length > 0 ? (
-        /* Clean Link Library Home View (Search, Categories, Screenshots, Notes — No Canvas) */
+        /* Clean Link Library Home View (Search with animated results + Notes, No Categories) */
         <div className="flex-1 w-full overflow-y-auto pt-20 pb-12 px-4 sm:px-8">
           <div className="max-w-6xl mx-auto">
-            {/* Search & Category Filter Bar */}
-            <div className="mb-6 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-              <div className="relative flex-1 max-w-sm">
+            {/* Search Bar */}
+            <div className="mb-6 flex items-center justify-center">
+              <div className="relative w-full max-w-md">
                 <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search links, titles, or notes..."
-                  className="w-full h-9 pl-9 pr-3.5 rounded-full bg-white/90 border border-slate-900/10 text-[12.5px] text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500 shadow-sm"
+                  className="w-full h-9 pl-9 pr-3.5 rounded-full bg-white/95 border border-slate-900/10 text-[12.5px] text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500 shadow-sm"
                 />
-              </div>
-
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {CATEGORIES.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`h-8 px-3 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
-                      selectedCategory === cat
-                        ? 'bg-slate-900 text-white shadow-sm'
-                        : 'bg-white/90 border border-slate-900/10 text-slate-600 hover:bg-white hover:text-slate-900'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
               </div>
             </div>
 
@@ -1221,7 +1252,10 @@ export default function BrowserCanvasApp() {
                 No matching links found.
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              <div
+                key={searchQuery}
+                className="visuai-capsule-in grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"
+              >
                 {filteredLinks.map((item) => {
                   const isEntering = enteringId === item.id;
                   const isDeleting = deletingIds.includes(item.id);
@@ -1261,40 +1295,18 @@ export default function BrowserCanvasApp() {
                         </button>
                       </div>
 
-                      {/* Card Body: Title, Category & Note */}
+                      {/* Card Body: Title & Note */}
                       <div className="p-3.5 flex flex-col gap-2.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => enterStageWithMotion(item.id)}
-                            className="text-left min-w-0 flex-1 cursor-pointer"
-                          >
-                            <div className="text-[13px] font-bold text-slate-900 truncate hover:text-blue-600 transition-colors">
-                              {item.title}
-                            </div>
-                            <div className="text-[11px] text-slate-400 truncate">{item.url}</div>
-                          </button>
-
-                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-900/5 text-slate-600 text-[10.5px] font-semibold shrink-0">
-                            <Tag size={10} />
-                            <select
-                              value={item.category || 'Landing'}
-                              onChange={(e) => {
-                                const cat = e.target.value;
-                                setLinks((prev) =>
-                                  prev.map((l) => (l.id === item.id ? { ...l, category: cat } : l))
-                                );
-                              }}
-                              className="bg-transparent outline-none cursor-pointer"
-                            >
-                              {CATEGORIES.filter((c) => c !== 'All').map((c) => (
-                                <option key={c} value={c}>
-                                  {c}
-                                </option>
-                              ))}
-                            </select>
+                        <button
+                          type="button"
+                          onClick={() => enterStageWithMotion(item.id)}
+                          className="text-left min-w-0 cursor-pointer"
+                        >
+                          <div className="text-[13px] font-bold text-slate-900 truncate hover:text-blue-600 transition-colors">
+                            {item.title}
                           </div>
-                        </div>
+                          <div className="text-[11px] text-slate-400 truncate">{item.url}</div>
+                        </button>
 
                         <div className="flex items-center gap-1.5 rounded-xl bg-slate-50 border border-slate-900/[0.06] px-2.5 py-1.5">
                           <StickyNote size={12} className="text-slate-400 shrink-0" />
