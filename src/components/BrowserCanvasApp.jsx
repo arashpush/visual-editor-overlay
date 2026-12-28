@@ -175,10 +175,13 @@ export default function BrowserCanvasApp() {
   const [isIframeLoading, setIsIframeLoading] = useState(false);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
-  const [sidePreviewPreset, setSidePreviewPreset] = useState(null); // null | 'mobile' | 'tablet'
+  const [stageExtraIds, setStageExtraIds] = useState([]);
+  const [stagePan, setStagePan] = useState({ x: 0, y: 0 });
+  const [stageScale, setStageScale] = useState(1);
   const [capsuleProx, setCapsuleProx] = useState({ x: 0, y: 0 });
   const [stageMouse, setStageMouse] = useState({ x: -9999, y: -9999 });
   const capsuleWrapRef = useRef(null);
+  const stageBoxRefs = useRef({});
   const [agySettingsOpen, setAgySettingsOpen] = useState(false);
   const [agyStatus, setAgyStatus] = useState('');
   const [agyEnvDetected, setAgyEnvDetected] = useState(null);
@@ -367,6 +370,9 @@ export default function BrowserCanvasApp() {
     if (enteringFrameId) return;
     setEnteringFrameId(id);
     setIsIframeLoading(true);
+    setStageExtraIds([]);
+    setStagePan({ x: 0, y: 0 });
+    setStageScale(1);
     setTimeout(() => {
       setActiveFrameId(id);
       setIframeZoom(1);
@@ -379,7 +385,9 @@ export default function BrowserCanvasApp() {
     setExitingFrame(true);
     setPresetMenuOpen(false);
     setZoomMenuOpen(false);
-    setSidePreviewPreset(null);
+    setStageExtraIds([]);
+    setStagePan({ x: 0, y: 0 });
+    setStageScale(1);
     setTimeout(() => {
       setActiveFrameId(null);
       setIframeRoot(null);
@@ -387,6 +395,92 @@ export default function BrowserCanvasApp() {
       setIsIframeLoading(false);
       setExitingFrame(false);
     }, 200);
+  };
+
+  const toggleStageViewport = (variant) => {
+    if (!activeFrame) return;
+    const existingExtraId = stageExtraIds.find((id) => {
+      const f = frames.find((fr) => fr.id === id);
+      return f && f.variant === variant;
+    });
+    if (existingExtraId) {
+      setStageExtraIds((prev) => prev.filter((id) => id !== existingExtraId));
+      return;
+    }
+    const existingInFamily = frames.find(
+      (f) => f.familyId === activeFrame.familyId && f.variant === variant && f.id !== activeFrame.id
+    );
+    if (existingInFamily) {
+      setStageExtraIds((prev) => [...prev, existingInFamily.id]);
+      return;
+    }
+    const width = variant === 'mobile' ? 390 : 768;
+    const height = activeFrame.height; // Same initial height as active frame
+    const id = `frame-${idCounterRef.current++}`;
+    setFrames((prev) =>
+      resolveFrameCollisions(
+        [
+          ...prev,
+          {
+            id,
+            familyId: activeFrame.familyId,
+            variant,
+            title: activeFrame.title,
+            url: activeFrame.url,
+            loadedUrl: activeFrame.loadedUrl || activeFrame.url,
+            history: [activeFrame.url],
+            historyIndex: 0,
+            x: snapToGrid(activeFrame.x + activeFrame.width + 48),
+            y: snapToGrid(activeFrame.y),
+            width,
+            height,
+          },
+        ],
+        id
+      )
+    );
+    setStageExtraIds((prev) => [...prev, id]);
+  };
+
+  const focusStageFrame = (targetId) => {
+    if (!activeFrame || targetId === activeFrame.id) return;
+    setStageExtraIds((prev) => [
+      ...prev.filter((id) => id !== targetId),
+      activeFrame.id,
+    ]);
+    setIsIframeLoading(true);
+    setActiveFrameId(targetId);
+    setIframeRoot(null);
+  };
+
+  const startStageFrameResize = (e, targetFrame, axis) => {
+    if (!targetFrame) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initW = targetFrame.width;
+    const initH = targetFrame.height;
+    let curW = initW;
+    let curH = initH;
+
+    const onMove = (ev) => {
+      const dx = (ev.clientX - startX) / stageScale;
+      const dy = (ev.clientY - startY) / stageScale;
+      if (axis === 'e' || axis === 'se') curW = Math.max(280, Math.round(initW + dx));
+      if (axis === 'w') curW = Math.max(280, Math.round(initW - dx * 2));
+      if (axis === 's' || axis === 'se') curH = Math.max(300, Math.round(initH + dy));
+      setFrames((prev) =>
+        prev.map((f) => (f.id === targetFrame.id ? { ...f, width: curW, height: curH } : f))
+      );
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setFrames((prev) => resolveFrameCollisions(prev, targetFrame.id));
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
   };
 
   const applyFramePreset = (width, height, variant) => {
@@ -1381,13 +1475,37 @@ export default function BrowserCanvasApp() {
 
       {activeFrame ? (
         <>
-          {/* Centered Resizable Frame Stage + Side-by-Side Mobile/Tablet Companion */}
+          {/* Canvas-Style Multi-Frame Stage (Desktop + Mobile + Tablet all open & focusable side-by-side) */}
           <div
-            className={`pt-16 flex-1 w-full flex flex-col items-center justify-center p-4 overflow-hidden ${
+            onWheel={(e) => {
+              if (e.ctrlKey || e.metaKey) {
+                e.preventDefault();
+                setStageScale((s) => Math.min(1.4, Math.max(0.35, Number((s - e.deltaY * 0.002).toFixed(2)))));
+              } else {
+                setStagePan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
+              }
+            }}
+            onMouseDown={(e) => {
+              if (e.target !== e.currentTarget && !e.target.dataset?.stageCanvas) return;
+              const startX = e.clientX;
+              const startY = e.clientY;
+              const initPan = { ...stagePan };
+              const onMove = (ev) => {
+                setStagePan({ x: initPan.x + (ev.clientX - startX), y: initPan.y + (ev.clientY - startY) });
+              };
+              const onUp = () => {
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+              };
+              window.addEventListener('mousemove', onMove);
+              window.addEventListener('mouseup', onUp);
+            }}
+            className={`pt-16 flex-1 w-full flex flex-col items-center justify-center p-4 overflow-hidden cursor-grab active:cursor-grabbing ${
               exitingFrame ? 'visuai-frame-exit' : 'visuai-frame-enter'
             }`}
           >
-            <div className="mb-2 flex items-center gap-2 text-[12px]">
+            {/* Stage Controls Bar: Active Frame Info + Open Mobile/Tablet Side-by-Side + Canvas Reset */}
+            <div className="mb-3 flex items-center gap-2 text-[12px] z-10">
               <span className="font-semibold text-slate-800">{activeFrame.title}</span>
               <span
                 ref={stageDimsRef}
@@ -1395,203 +1513,201 @@ export default function BrowserCanvasApp() {
               >
                 {activeFrame.width} × {activeFrame.height}
               </span>
-              <div className="inline-flex items-center gap-1 ml-2 bg-white/90 border border-slate-900/10 rounded-full p-0.5 shadow-sm">
+              <div className="inline-flex items-center gap-1 ml-1 bg-white/90 border border-slate-900/10 rounded-full p-0.5 shadow-sm">
                 <button
                   type="button"
-                  onClick={() => setSidePreviewPreset((p) => (p === 'mobile' ? null : 'mobile'))}
-                  className={`h-6 px-2 rounded-full inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer transition-colors ${
-                    sidePreviewPreset === 'mobile'
+                  onClick={() => toggleStageViewport('mobile')}
+                  className={`h-6 px-2.5 rounded-full inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                    stageExtraIds.some((id) => frames.find((f) => f.id === id)?.variant === 'mobile') || activeFrame.variant === 'mobile'
                       ? 'bg-blue-600 text-white'
                       : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
                   <Smartphone size={11} />
-                  <span>+ Mobile</span>
+                  <span>Mobile</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSidePreviewPreset((p) => (p === 'tablet' ? null : 'tablet'))}
-                  className={`h-6 px-2 rounded-full inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer transition-colors ${
-                    sidePreviewPreset === 'tablet'
+                  onClick={() => toggleStageViewport('tablet')}
+                  className={`h-6 px-2.5 rounded-full inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                    stageExtraIds.some((id) => frames.find((f) => f.id === id)?.variant === 'tablet') || activeFrame.variant === 'tablet'
                       ? 'bg-blue-600 text-white'
                       : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
                   <Tablet size={11} />
-                  <span>+ Tablet</span>
+                  <span>Tablet</span>
                 </button>
               </div>
+              {(stagePan.x !== 0 || stagePan.y !== 0 || stageScale !== 1) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStagePan({ x: 0, y: 0 });
+                    setStageScale(1);
+                  }}
+                  className="h-6 px-2 rounded-full bg-white border border-slate-900/10 text-[10.5px] font-mono text-slate-600 hover:bg-slate-100 cursor-pointer shadow-sm"
+                  title="Reset stage pan & zoom"
+                >
+                  {Math.round(stageScale * 100)}% Reset
+                </button>
+              )}
             </div>
 
-            <div className="flex items-center justify-center gap-6 max-w-full">
-              {(() => {
-                const sbRect = stageBoxRef.current?.getBoundingClientRect();
-                const stageHandles = [
-                  {
-                    axis: 'w',
-                    cx: sbRect ? sbRect.left - 20 : -9999,
-                    cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
-                    posClass: 'top-1/2 -left-5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
-                    pillClass: 'w-2 h-11 rounded-full',
-                    title: 'Drag to resize width',
-                  },
-                  {
-                    axis: 'e',
-                    cx: sbRect ? sbRect.right + 20 : -9999,
-                    cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
-                    posClass: 'top-1/2 -right-5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
-                    pillClass: 'w-2 h-11 rounded-full',
-                    title: 'Drag to resize width',
-                  },
-                  {
-                    axis: 's',
-                    cx: sbRect ? sbRect.left + sbRect.width / 2 : -9999,
-                    cy: sbRect ? sbRect.bottom + 20 : -9999,
-                    posClass: '-bottom-5 left-1/2 -translate-x-1/2 w-14 h-5 cursor-ns-resize',
-                    pillClass: 'w-11 h-2 rounded-full',
-                    title: 'Drag to resize height',
-                  },
-                  {
-                    axis: 'se',
-                    cx: sbRect ? sbRect.right + 18 : -9999,
-                    cy: sbRect ? sbRect.bottom + 18 : -9999,
-                    posClass: '-bottom-5 -right-5 w-6 h-6 cursor-nwse-resize',
-                    pillClass: 'w-3 h-3 rounded-full',
-                    title: 'Drag to resize',
-                  },
-                ];
-                return (
-                  <div
-                    ref={stageBoxRef}
-                    style={{
-                      width: sidePreviewPreset
-                        ? Math.min(fw, Math.max(360, window.innerWidth - (sidePreviewPreset === 'mobile' ? 420 : 540)))
-                        : fw,
-                      height: fh,
-                      borderRadius: 10,
-                      boxShadow:
-                        '0 1px 2px rgba(15,23,42,0.03), 0 4px 8px rgba(15,23,42,0.04), 0 12px 24px rgba(15,23,42,0.06), 0 28px 56px rgba(15,23,42,0.09), 0 48px 96px rgba(15,23,42,0.08)',
-                    }}
-                    className="relative bg-white border border-slate-900/[0.06] transition-[width,height] duration-200 ease-out shrink-0"
-                  >
-                    <div className="relative w-full h-full overflow-hidden rounded-[10px]">
-                      <iframe
-                        ref={iframeRef}
-                        src={getIframeSrc(activeFrame.loadedUrl || activeFrame.url)}
-                        onLoad={handleIframeLoad}
-                        title={activeFrame.title}
-                        style={{
-                          width: `${100 / iframeZoom}%`,
-                          height: `${100 / iframeZoom}%`,
-                          transform: `scale(${iframeZoom})`,
-                          transformOrigin: '0 0',
-                        }}
-                        className="border-0 bg-white"
-                      />
-                      <div
-                        ref={stageOverlayRef}
-                        data-ve-stage-overlay="true"
-                        className={`absolute inset-0 ${
-                          !hasSameOriginDom && isCommentActive ? 'pointer-events-auto' : 'pointer-events-none'
-                        }`}
-                      />
-                    </div>
+            {/* Pan/Zoom Multi-Frame Canvas Row */}
+            <div
+              data-stage-canvas="true"
+              style={{
+                transform: `translate(${stagePan.x}px, ${stagePan.y}px) scale(${stageScale})`,
+                transformOrigin: 'center center',
+              }}
+              className="flex items-start justify-center gap-10"
+            >
+              {frames
+                .filter((f) => f.id === activeFrame.id || stageExtraIds.includes(f.id))
+                .map((sf) => {
+                  const isFocused = sf.id === activeFrame.id;
+                  const sfW = Math.max(280, sf.width);
+                  const sfH = Math.min(window.innerHeight - 150, Math.max(300, sf.height));
+                  const sbRect = stageBoxRefs.current[sf.id]?.getBoundingClientRect();
+                  const stageHandles = [
+                    {
+                      axis: 'w',
+                      cx: sbRect ? sbRect.left - 20 : -9999,
+                      cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
+                      posClass: 'top-1/2 -left-5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
+                      pillClass: 'w-2 h-11 rounded-full',
+                      title: 'Drag to resize width',
+                    },
+                    {
+                      axis: 'e',
+                      cx: sbRect ? sbRect.right + 20 : -9999,
+                      cy: sbRect ? sbRect.top + sbRect.height / 2 : -9999,
+                      posClass: 'top-1/2 -right-5 -translate-y-1/2 w-5 h-14 cursor-ew-resize',
+                      pillClass: 'w-2 h-11 rounded-full',
+                      title: 'Drag to resize width',
+                    },
+                    {
+                      axis: 's',
+                      cx: sbRect ? sbRect.left + sbRect.width / 2 : -9999,
+                      cy: sbRect ? sbRect.bottom + 20 : -9999,
+                      posClass: '-bottom-5 left-1/2 -translate-x-1/2 w-14 h-5 cursor-ns-resize',
+                      pillClass: 'w-11 h-2 rounded-full',
+                      title: 'Drag to resize height',
+                    },
+                    {
+                      axis: 'se',
+                      cx: sbRect ? sbRect.right + 18 : -9999,
+                      cy: sbRect ? sbRect.bottom + 18 : -9999,
+                      posClass: '-bottom-5 -right-5 w-6 h-6 cursor-nwse-resize',
+                      pillClass: 'w-3 h-3 rounded-full',
+                      title: 'Drag to resize',
+                    },
+                  ];
 
-                    {stageHandles.map((h) => {
-                      const dx = stageMouse.x - h.cx;
-                      const dy = stageMouse.y - h.cy;
-                      const dist = Math.hypot(dx, dy);
-                      const isNear = dist < 56;
-                      const prox = isNear ? Math.max(0, 1 - dist / 56) : 0;
-                      const pullX = isNear ? Math.round(dx * 0.16) : 0;
-                      const pullY = isNear ? Math.round(dy * 0.16) : 0;
-                      return (
-                        <div
-                          key={h.axis}
-                          onMouseDown={(e) => startStageResize(e, h.axis)}
-                          title={h.title}
-                          style={{
-                            opacity: isNear ? Math.min(1, 0.35 + prox * 0.65) : 0,
-                            transform: isNear
-                              ? `translate(${pullX}px, ${pullY}px) scale(${1 + prox * 0.15})`
-                              : 'scale(0.65)',
-                            pointerEvents: isNear ? 'auto' : 'none',
-                          }}
-                          className={`absolute ${h.posClass} flex items-center justify-center transition-[opacity,transform] duration-150 ease-out`}
+                  return (
+                    <div key={sf.id} className="flex flex-col items-center shrink-0">
+                      <div className="mb-1.5 flex items-center gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => !isFocused && focusStageFrame(sf.id)}
+                          className={`px-2 py-0.5 rounded-full font-semibold capitalize transition-colors ${
+                            isFocused
+                              ? 'bg-blue-600 text-white shadow-sm'
+                              : 'bg-white border border-slate-900/10 text-slate-600 hover:border-blue-400 hover:text-blue-600 cursor-pointer'
+                          }`}
                         >
-                          <span
-                            className={`${h.pillClass} bg-white border-2 border-blue-600 shadow-md block`}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
+                          {sf.variant || 'universal'} • {sf.width}×{sf.height}
+                        </button>
+                        {!isFocused && (
+                          <button
+                            type="button"
+                            onClick={() => setStageExtraIds((prev) => prev.filter((id) => id !== sf.id))}
+                            className="w-5 h-5 rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-700 flex items-center justify-center cursor-pointer"
+                            title="Hide from side-by-side"
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
+                      </div>
 
-              {/* Side-by-Side Companion Mobile/Tablet Frame with Switch */}
-              {sidePreviewPreset && (() => {
-                const isMob = sidePreviewPreset === 'mobile';
-                const compW = isMob ? 340 : 440;
-                const compRealW = isMob ? 390 : 768;
-                const compRealH = isMob ? 844 : 1024;
-                const compScale = compW / compRealW;
-                return (
-                  <div className="flex flex-col items-center shrink-0">
-                    <div className="mb-1.5 flex items-center gap-2 text-[11px]">
-                      <span className="font-semibold text-slate-700 capitalize">
-                        {sidePreviewPreset} ({compRealW}×{compRealH})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const prevW = activeFrame.width;
-                          const prevH = activeFrame.height;
-                          const prevVar = activeFrame.variant || 'universal';
-                          applyFramePreset(compRealW, compRealH, sidePreviewPreset);
-                          setSidePreviewPreset(prevVar === 'mobile' ? 'mobile' : prevVar === 'tablet' ? 'tablet' : isMob ? 'tablet' : 'mobile');
-                          void prevW;
-                          void prevH;
+                      <div
+                        ref={(el) => {
+                          stageBoxRefs.current[sf.id] = el;
+                          if (isFocused) stageBoxRef.current = el;
                         }}
-                        className="h-5 px-2 rounded-full bg-blue-600 hover:bg-blue-500 text-white inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer shadow-sm"
-                        title="Switch active editor to this viewport"
-                      >
-                        <ArrowLeftRight size={10} />
-                        <span>Switch</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSidePreviewPreset(null)}
-                        className="w-5 h-5 rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-700 flex items-center justify-center cursor-pointer"
-                      >
-                        <X size={11} />
-                      </button>
-                    </div>
-                    <div
-                      style={{
-                        width: compW,
-                        height: fh,
-                        borderRadius: 10,
-                        boxShadow:
-                          '0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.07), 0 24px 48px rgba(15,23,42,0.08)',
-                      }}
-                      className="relative bg-white border border-slate-900/[0.06] overflow-hidden"
-                    >
-                      <iframe
-                        src={getIframeSrc(activeFrame.loadedUrl || activeFrame.url)}
-                        title={`${activeFrame.title}-${sidePreviewPreset}`}
+                        onClick={() => !isFocused && focusStageFrame(sf.id)}
                         style={{
-                          width: compRealW,
-                          height: Math.round(fh / compScale),
-                          transform: `scale(${compScale})`,
-                          transformOrigin: '0 0',
+                          width: sfW,
+                          height: sfH,
+                          borderRadius: 10,
+                          boxShadow: isFocused
+                            ? '0 1px 2px rgba(15,23,42,0.03), 0 4px 8px rgba(15,23,42,0.04), 0 12px 24px rgba(15,23,42,0.06), 0 28px 56px rgba(15,23,42,0.09), 0 48px 96px rgba(15,23,42,0.08)'
+                            : '0 2px 6px rgba(15,23,42,0.04), 0 12px 28px rgba(15,23,42,0.07)',
                         }}
-                        className="border-0 bg-white"
-                      />
+                        className={`relative bg-white transition-[width,height,box-shadow,border-color] duration-200 ease-out shrink-0 ${
+                          isFocused
+                            ? 'border-[1.5px] border-blue-500/40'
+                            : 'border border-slate-900/[0.06] opacity-90 hover:opacity-100 hover:border-blue-400/50 cursor-pointer'
+                        }`}
+                      >
+                        <div className="relative w-full h-full overflow-hidden rounded-[10px]">
+                          <iframe
+                            ref={isFocused ? iframeRef : undefined}
+                            src={getIframeSrc(sf.loadedUrl || sf.url)}
+                            onLoad={isFocused ? handleIframeLoad : undefined}
+                            title={sf.title}
+                            style={{
+                              width: `${100 / (isFocused ? iframeZoom : 1)}%`,
+                              height: `${100 / (isFocused ? iframeZoom : 1)}%`,
+                              transform: `scale(${isFocused ? iframeZoom : 1})`,
+                              transformOrigin: '0 0',
+                            }}
+                            className={`border-0 bg-white ${!isFocused ? 'pointer-events-none' : ''}`}
+                          />
+                          {isFocused && (
+                            <div
+                              ref={stageOverlayRef}
+                              data-ve-stage-overlay="true"
+                              className={`absolute inset-0 ${
+                                !hasSameOriginDom && isCommentActive ? 'pointer-events-auto' : 'pointer-events-none'
+                              }`}
+                            />
+                          )}
+                        </div>
+
+                        {stageHandles.map((h) => {
+                          const dx = stageMouse.x - h.cx;
+                          const dy = stageMouse.y - h.cy;
+                          const dist = Math.hypot(dx, dy);
+                          const isNear = dist < 56;
+                          const prox = isNear ? Math.max(0, 1 - dist / 56) : 0;
+                          const pullX = isNear ? Math.round(dx * 0.16) : 0;
+                          const pullY = isNear ? Math.round(dy * 0.16) : 0;
+                          return (
+                            <div
+                              key={`${sf.id}-${h.axis}`}
+                              onMouseDown={(e) => startStageFrameResize(e, sf, h.axis)}
+                              title={h.title}
+                              style={{
+                                opacity: isNear ? Math.min(1, 0.35 + prox * 0.65) : 0,
+                                transform: isNear
+                                  ? `translate(${pullX}px, ${pullY}px) scale(${1 + prox * 0.15})`
+                                  : 'scale(0.65)',
+                                pointerEvents: isNear ? 'auto' : 'none',
+                              }}
+                              className={`absolute ${h.posClass} flex items-center justify-center transition-[opacity,transform] duration-150 ease-out`}
+                            >
+                              <span
+                                className={`${h.pillClass} bg-white border-2 border-blue-600 shadow-md block`}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                );
-              })()}
+                  );
+                })}
             </div>
           </div>
 
